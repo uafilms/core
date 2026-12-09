@@ -15,6 +15,7 @@ interface BenchCase {
 // provider catalogue when adding or removing sources.
 const CASES: Record<string, BenchCase> = {
   kinoukr: { query: 'Дюна', meta: { title: 'Дюна', type: 'movie', year: 2021 } as MediaMetadata },
+  uakino: { query: 'Дюна', meta: { title: 'Дюна', type: 'movie', year: 2021 } as MediaMetadata },
   wormhole: { query: 'tt0137523', meta: { title: 'Бійцівський клуб', type: 'movie', year: 1999, imdbId: 'tt0137523' } as MediaMetadata },
   uaserials: { query: 'Дюна', meta: { title: 'Дюна', type: 'movie', year: 2021 } as MediaMetadata },
   'uaserials-my': { query: 'Дюна', meta: { title: 'Дюна', type: 'movie', year: 2021 } as MediaMetadata },
