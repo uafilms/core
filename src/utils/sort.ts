@@ -151,11 +151,16 @@ export function extractSequelNumber(title?: string): number | null {
   if (!title) return null;
   const t = title.trim();
   const tokens = t.split(/[\s:,\.\-_/\\()]+/).filter(Boolean);
+  const hasSeasonMarker = /(?:^|[^\p{L}\p{N}])(?:сезон|season|s\d{1,2})(?:[^\p{L}\p{N}]|$)/iu.test(t);
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     const prev = i > 0 ? tokens[i - 1].toLowerCase() : '';
     // Якщо число йде після "сезон", "season", "s", "серія", "епізод" — це номер сезону/серії, а не сиквелу
     if (['сезон', 'season', 's', 'серія', 'серії', 'епізод', 'episode'].includes(prev)) {
+      continue;
+    }
+    // "сезон 4, частина 3" — це частина сезону, а не третій фільм франшизи
+    if (hasSeasonMarker && ['частина', 'part', 'cour'].includes(prev)) {
       continue;
     }
 

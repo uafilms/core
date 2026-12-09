@@ -585,12 +585,16 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
       if (!first.includes('/master.m3u8')) return first;
       try {
         const u = new URL(first, 'http://localhost');
-        const inner = u.searchParams.get('url') || u.searchParams.get('id');
+        const inner = u.searchParams.get('url') || u.searchParams.get('id') || u.searchParams.get('episodeId');
         if (inner && (inner.startsWith('http://') || inner.startsWith('https://'))) return decodeURIComponent(inner);
       } catch {}
       return first;
     }
-    const candidates = [first.lazy?.directUrl, first.lazy?.url, first.lazy?.id, first.url, first.id];
+    const directSourceUrl =
+      typeof first.url === 'string' && /\.(?:m3u8|mp4|webm)(?:\?|$)/i.test(first.url)
+        ? [first.url]
+        : [];
+    const candidates = [first.lazy?.directUrl, ...directSourceUrl, first.lazy?.url, first.lazy?.id, first.url, first.id];
     for (const candidate of candidates) {
       if (typeof candidate === 'string' && candidate) {
         if (!candidate.includes('/master.m3u8')) {
@@ -600,7 +604,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
         } else {
           try {
             const u = new URL(candidate, 'http://localhost');
-            const inner = u.searchParams.get('url') || u.searchParams.get('id');
+            const inner = u.searchParams.get('url') || u.searchParams.get('id') || u.searchParams.get('episodeId');
             if (inner && (inner.startsWith('http://') || inner.startsWith('https://'))) return decodeURIComponent(inner);
           } catch {}
         }
