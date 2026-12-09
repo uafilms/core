@@ -16,7 +16,8 @@
     "dev": "tsx watch --env-file=.env src/api/server.ts",
     "test": "tsx",
     "start:bun": "bun scripts/bun-start.mjs",
-    "build:bun": "bun node_modules/typescript/bin/tsc && bun scripts/build-lampa.ts && bun run --cwd web build"
+    "build:bun": "bun node_modules/typescript/bin/tsc && bun scripts/build-lampa.ts && bun run --cwd web build",
+    "bench:providers": "tsx scripts/benchmark-providers.ts"
   },
   "repository": {
     "type": "git",
