@@ -6,6 +6,7 @@ import type { Episode, Season, StreamSource, SearchResult, MediaType } from '../
 export function getQualityWeight(quality?: string): number {
   if (!quality) return 0;
   const q = quality.toLowerCase();
+  if (q.includes('4320') || q.includes('8k')) return 4320;
   if (q.includes('2160') || q.includes('4k')) return 2160;
   if (q.includes('1440') || q.includes('2k')) return 1440;
   if (q.includes('1080')) return 1080;

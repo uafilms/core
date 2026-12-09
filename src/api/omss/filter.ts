@@ -6,11 +6,31 @@ interface FilterCondition {
   values: string[];
 }
 
+const KNOWN_FIELDS = new Set([
+  'quality',
+  'type',
+  'format',
+  'streamable',
+  'provider.id',
+  'provider.name',
+  'audioTracks',
+]);
+
+function assertKnownField(field: string): void {
+  if (!KNOWN_FIELDS.has(field)) {
+    throw new Error(`Invalid filter expression: unknown field "${field}"`);
+  }
+}
+
 function matchWildcard(pattern: string, text: string): boolean {
-  if (pattern === '*') return true;
+  if (pattern === '*') return text.length > 0;
   const regexPattern = '^' + pattern.replace(/[-[\]{}()+?.,\\^$|#\s]/g, '\\$&').replace(/\*/g, '.*') + '$';
   const regex = new RegExp(regexPattern, 'i');
   return regex.test(text);
+}
+
+function isWildcardOnly(values: string[]): boolean {
+  return values.length === 1 && values[0] === '*';
 }
 
 export function parseFilterExpression(filterStr: string): FilterCondition[] {
@@ -24,6 +44,7 @@ export function parseFilterExpression(filterStr: string): FilterCondition[] {
     const inOutMatch = raw.match(/^([a-zA-Z0-9_.]+)(=in=|=out=)\(([^)]*)\)$/);
     if (inOutMatch) {
       const field = inOutMatch[1];
+      assertKnownField(field);
       const operator = inOutMatch[2] as '=in=' | '=out=';
       const values = inOutMatch[3].split(',').map(v => v.trim()).filter(Boolean);
       conditions.push({ field, operator, values });
@@ -34,6 +55,7 @@ export function parseFilterExpression(filterStr: string): FilterCondition[] {
     const eqMatch = raw.match(/^([a-zA-Z0-9_.]+)(==|!=)(.*)$/);
     if (eqMatch) {
       const field = eqMatch[1];
+      assertKnownField(field);
       const operator = eqMatch[2] as '==' | '!=';
       const val = eqMatch[3].trim();
       conditions.push({ field, operator, values: [val] });
@@ -58,13 +80,26 @@ export function applyFilterToSources(sources: OmssSource[], filterStr?: string):
 
       if (cond.field === 'quality') fieldValue = source.quality;
       else if (cond.field === 'type') fieldValue = source.type;
+      else if (cond.field === 'format') fieldValue = source.type;
       else if (cond.field === 'streamable') fieldValue = String(source.streamable);
       else if (cond.field === 'provider.id') fieldValue = source.provider.id;
       else if (cond.field === 'provider.name') fieldValue = source.provider.name;
       else if (cond.field === 'audioTracks') fieldValue = source.audioTracks;
       else {
-        // Unknown field
-        return true;
+        // parseFilterExpression() rejects unknown fields before we get here.
+        return false;
+      }
+
+      if (isWildcardOnly(cond.values)) {
+        // OMSS 5.4.2: ==* matches any non-empty value, !=* matches no values,
+        // =in=(*) behaves as all possible values, =out=(*) matches no values.
+        if (cond.operator === '!=' || cond.operator === '=out=') {
+          return false;
+        }
+        if (Array.isArray(fieldValue)) {
+          return fieldValue.some((value) => String(value).length > 0);
+        }
+        return String(fieldValue ?? '').length > 0;
       }
 
       if (Array.isArray(fieldValue)) {

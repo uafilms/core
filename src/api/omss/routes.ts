@@ -12,13 +12,33 @@ import {
   omssResponseIdToMediaMap,
   type MediaParseInfo,
 } from '../services/cache.js';
-import { applyFilterToSources } from './filter.js';
+import { applyFilterToSources, parseFilterExpression } from './filter.js';
 import { enforceParsingSecurity, getClientIp } from '../services/security.js';
 import { isTurnstileEnabled } from '../services/turnstile.js';
 
 export const omssRouter = new Hono();
 
-function makeError(code: string, message: string, status: 400 | 404 | 429 | 500, details?: Record<string, unknown>) {
+// OMSS 3.6: JSON is the only response representation. SSE is our extension and
+// stays available when the client explicitly negotiates it.
+const jsonOnly = async (c: any, next: any) => {
+  const accept = c.req.header('accept') || '*/*';
+  if (
+    accept.includes('application/json') ||
+    accept.includes('*/*') ||
+    accept.includes('text/event-stream')
+  ) {
+    return next();
+  }
+
+  c.header('Vary', 'Accept');
+  const err = makeError('NOT_ACCEPTABLE', 'Only application/json responses are supported', 406);
+  return c.json(err.payload, err.status);
+};
+
+omssRouter.use('/v1', jsonOnly);
+omssRouter.use('/v1/*', jsonOnly);
+
+function makeError(code: string, message: string, status: 400 | 404 | 406 | 429 | 500, details?: Record<string, unknown>) {
   const payload: OmssErrorResponse = {
     error: {
       code,
@@ -34,8 +54,9 @@ function makeError(code: string, message: string, status: 400 | 404 | 429 | 500,
 const rootHandler = (c: any) => {
   const response: OmssRootResponse = {
     name: 'UAFilms',
-    version: '1.0.0',
+    version: '1.1.0',
     status: 'operational',
+    spec: 'omss',
     note: 'uafilms streaming backend',
     pow: isTurnstileEnabled(),
     endpoints: {
@@ -68,6 +89,15 @@ omssRouter.get('/v1/movies/:id', async (c) => {
   const provider = c.req.query('provider');
   const filter = c.req.query('filter');
   const sse = c.req.query('sse') === '1' || c.req.header('accept')?.includes('text/event-stream');
+
+  if (filter) {
+    try {
+      parseFilterExpression(filter);
+    } catch {
+      const fErr = makeError('INVALID_PARAMETER', 'Invalid filter expression', 400);
+      return c.json(fErr.payload, fErr.status);
+    }
+  }
 
   // Validation
   if (!id || (!/^\d+$/.test(id) && !id.startsWith('tt'))) {
@@ -156,7 +186,7 @@ omssRouter.get('/v1/movies/:id', async (c) => {
       try {
         sources = applyFilterToSources(sources, filter);
       } catch (err: unknown) {
-        const fErr = makeError('INVALID_PARAMETER', (err as Error).message, 400);
+        const fErr = makeError('INVALID_PARAMETER', 'Invalid filter expression', 400);
         return c.json(fErr.payload, fErr.status);
       }
     }
@@ -208,6 +238,15 @@ omssRouter.get('/v1/tv/:id/seasons/:s/episodes/:e', async (c) => {
   const provider = c.req.query('provider');
   const filter = c.req.query('filter');
   const sse = c.req.query('sse') === '1' || c.req.header('accept')?.includes('text/event-stream');
+
+  if (filter) {
+    try {
+      parseFilterExpression(filter);
+    } catch {
+      const fErr = makeError('INVALID_PARAMETER', 'Invalid filter expression', 400);
+      return c.json(fErr.payload, fErr.status);
+    }
+  }
 
   // Validation
   if (!id || (!/^\d+$/.test(id) && !id.startsWith('tt'))) {
@@ -316,7 +355,7 @@ omssRouter.get('/v1/tv/:id/seasons/:s/episodes/:e', async (c) => {
       try {
         sources = applyFilterToSources(sources, filter);
       } catch (err: unknown) {
-        const fErr = makeError('INVALID_PARAMETER', (err as Error).message, 400);
+        const fErr = makeError('INVALID_PARAMETER', 'Invalid filter expression', 400);
         return c.json(fErr.payload, fErr.status);
       }
     }

@@ -44,6 +44,7 @@ interface OrchestratorOptions {
 function normalizeQuality(q?: string): OmssQuality {
   if (!q) return 'Auto';
   const clean = q.toLowerCase();
+  if (clean.includes('8k') || clean.includes('4320')) return '8K';
   if (clean.includes('4k') || clean.includes('2160')) return '4K';
   if (clean.includes('1440') || clean.includes('qhd')) return 'QHD';
   if (clean.includes('1080') || clean.includes('fhd')) return 'FHD';
@@ -437,6 +438,7 @@ export class OrchestratorService {
                   id: cdn.id,
                   name: cdn.name,
                 },
+                ...(platform === 'native' && reqHeaders ? { headers: reqHeaders } : {}),
               };
               group.subtitles.push(subObj);
             }
