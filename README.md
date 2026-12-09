@@ -58,7 +58,7 @@ mkdir -p cache && chmod 777 cache
 ```env
 PORT=3000
 JWT_SECRET=your_jwt_secret_key_here
-# TMDB_TOKEN=your_tmdb_token_here
+TMDB_TOKEN=your_tmdb_token_here
 ```
 
 3. Start container:
@@ -87,7 +87,7 @@ docker run -d \
 > - Always set a consistent `JWT_SECRET` so existing user login sessions remain valid across container restarts.
 > - If you need to clear scraper/provider caches, do **not** run `rm -rf cache/*`. Only delete provider databases:
 >   ```bash
->   rm -f cache/kinoukr.db* cache/uakino.db*
+>   rm -f cache/kinoukr.db*
 >   ```
 >   Keep `cache/auth.db*` intact.
 

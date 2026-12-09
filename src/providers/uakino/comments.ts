@@ -1,6 +1,5 @@
 import * as cheerio from 'cheerio';
 import { http2Request } from '../../utils/http2.js';
-import { findByImdbId, searchTitles } from './db.js';
 import { searchUakinoWeb } from './web.js';
 import type { UakinoComment, UakinoCommentAuthor } from './types.js';
 
@@ -123,58 +122,12 @@ export async function resolveUakinoNewsId(params: {
   }
 
   const cleanImdb = imdbId?.trim();
-  if (cleanImdb) {
-    const cached = newsIdCache.get(`imdb:${cleanImdb}`);
-    if (cached) return cached;
-
-    try {
-      const rows = await findByImdbId(cleanImdb);
-      if (rows && rows.length > 0 && rows[0].id) {
-        const idStr = String(rows[0].id);
-        newsIdCache.set(`imdb:${cleanImdb}`, idStr);
-        return idStr;
-      }
-    } catch {
-      // ignore db error, proceed to title search
-    }
-  }
-
   const cleanTitle = title?.trim();
   const cleanOrig = originalTitle?.trim();
 
   const titleKey = `title:${cleanTitle || ''}:${cleanOrig || ''}:${year || ''}`;
   const cachedTitle = newsIdCache.get(titleKey);
   if (cachedTitle) return cachedTitle;
-
-  // Search local DB by Ukrainian title
-  if (cleanTitle) {
-    try {
-      const rows = await searchTitles(cleanTitle, year);
-      if (rows && rows.length > 0 && rows[0].id) {
-        const idStr = String(rows[0].id);
-        newsIdCache.set(titleKey, idStr);
-        if (cleanImdb) newsIdCache.set(`imdb:${cleanImdb}`, idStr);
-        return idStr;
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  // Search local DB by original title
-  if (cleanOrig && cleanOrig !== cleanTitle) {
-    try {
-      const rows = await searchTitles(cleanOrig, year);
-      if (rows && rows.length > 0 && rows[0].id) {
-        const idStr = String(rows[0].id);
-        newsIdCache.set(titleKey, idStr);
-        if (cleanImdb) newsIdCache.set(`imdb:${cleanImdb}`, idStr);
-        return idStr;
-      }
-    } catch {
-      // ignore
-    }
-  }
 
   // Fallback to web search
   if (cleanTitle) {

@@ -30,7 +30,7 @@ Media stream aggregator + [OMSS](https://github.com/omss-spec/omss-spec) API ser
 - `src/api/omss/routes.ts` — OMSS endpoints (`/v1/movies/:id`, `/v1/tv/:id/seasons/:s/episodes/:e`, `POST /v1/refresh/:id`). `?sse=1` or `Accept: text/event-stream` streams per-provider results.
 - `src/api/stream/master.ts` — HLS proxy. `/master.m3u8` resolves lazy sources via VOD extractors, fetches the target CDN manifest with per-CDN `Origin`/`Referer` headers, and rewrites playlist/segment URLs; `/subs.m3u8` and `/subs.vtt` proxy subtitles.
 
-Metadata: `src/api/services/tmdb.ts` uses `TMDB_TOKEN` when set, otherwise falls back to the local uakino SQLite catalog. Caches are in-memory `MemoryCache` instances (`src/api/services/cache.ts`), lost on restart.
+Metadata: `src/api/services/tmdb.ts` uses `TMDB_TOKEN` as the source of truth. The former local uakino SQLite fallback was removed because its Ashdi IDs rotate. Caches are in-memory `MemoryCache` instances (`src/api/services/cache.ts`), lost on restart.
 
 ### Adding a provider or VOD extractor
 
@@ -39,8 +39,7 @@ Metadata: `src/api/services/tmdb.ts` uses `TMDB_TOKEN` when set, otherwise falls
 
 ### Runtime data
 
-- `cache/*.db` (gitignored, WAL) are built on demand with 24h TTL: uakino syncs from `api.uakino.app` using mutual-TLS certs in `certs/uakino/` (committed); kinoukr syncs from a GitHub raw JSON.
-- `certs/uakino/cert.pem` + `cert.key` are required — without them the uakino provider and the TMDB local fallback fail.
+- `cache/*.db` (gitignored, WAL) are built on demand with 24h TTL; kinoukr syncs from a GitHub raw JSON. UAKino no longer keeps a local catalogue: its Ashdi links rotate, so metadata comes from TMDB and UAKino itself is not a provider.
 - Docker mounts `./cache` as a volume; the image `chmod 777`es it.
 
 ## Frontend gotchas

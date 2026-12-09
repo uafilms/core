@@ -1,7 +1,6 @@
 import axios from 'axios';
 import type { MediaMetadata, MediaType } from '../../types/media.js';
 import { metaCache } from './cache.js';
-import { getUakinoDb } from '../../providers/uakino/db.js';
 import { logWarn } from '../../utils/logger.js';
 
 export interface CatalogItem {
@@ -164,32 +163,6 @@ export class TmdbService {
       }
     }
 
-    // 2. Try looking up in local UaKino SQLite database by imdb_id or title
-    try {
-      const db = await getUakinoDb();
-      let row: any;
-      if (id.startsWith('tt')) {
-        row = db.prepare('SELECT imdb_id, title, origname, year, is_tv FROM uakino_items WHERE imdb_id = ?').get(id);
-      } else if (/^\d+$/.test(id)) {
-        row = db.prepare('SELECT imdb_id, title, origname, year, is_tv FROM uakino_items WHERE id = ?').get(parseInt(id, 10));
-      }
-
-      if (row) {
-        const meta: MediaMetadata = {
-          id,
-          imdbId: row.imdb_id,
-          title: row.title,
-          originalTitle: row.origname,
-          year: row.year,
-          type: row.is_tv ? 'tv' : 'movie',
-        };
-        metaCache.set(cacheKey, meta);
-        return meta;
-      }
-    } catch (err) {
-      logWarn('tmdb', `local db lookup failed: ${(err as Error).message}`);
-    }
-
     return null;
   }
 
@@ -272,46 +245,6 @@ export class TmdbService {
       } catch (err: unknown) {
         logWarn('tmdb', `getDetails failed for ${type}/${id}: ${(err as Error).message}`);
       }
-    }
-
-    // Local SQLite fallback
-    try {
-      const db = await getUakinoDb();
-      let row: any;
-      if (id.startsWith('tt')) {
-        row = db.prepare('SELECT * FROM uakino_items WHERE imdb_id = ?').get(id);
-      } else {
-        row = db.prepare('SELECT * FROM uakino_items WHERE id = ?').get(parseInt(id, 10));
-      }
-
-      if (row) {
-        const posterUrl = row.poster ? (row.poster.startsWith('http') ? row.poster : `https://image.tmdb.org/t/p/w500${row.poster}`) : null;
-        const details: MediaDetails = {
-          id: row.id,
-          imdbId: row.imdb_id,
-          type: row.is_tv ? 'tv' : 'movie',
-          title: row.title,
-          originalTitle: row.origname,
-          year: row.year || null,
-          posterUrl,
-          backdropUrl: posterUrl,
-          overview: `Рік: ${row.year || '-'}. Озвучення та перегляд онлайн українською.`,
-          genres: row.is_tv ? ['Серіал'] : ['Фільм'],
-          imdbRating: row.imdb_rating || null,
-          numberOfSeasons: row.is_tv ? (row.season || 1) : undefined,
-          seasons: row.is_tv
-            ? Array.from({ length: row.season || 1 }, (_, i) => ({
-                seasonNumber: i + 1,
-                name: `Сезон ${i + 1}`,
-                episodeCount: 24,
-              }))
-            : undefined,
-        };
-        metaCache.set(cacheKey, details, 3600);
-        return details;
-      }
-    } catch (err) {
-      logWarn('tmdb', `local db fallback failed: ${(err as Error).message}`);
     }
 
     return null;
@@ -473,85 +406,12 @@ export class TmdbService {
       }
     }
 
-    // Local DB search fallback
-    try {
-      const db = await getUakinoDb();
-      const limit = 20;
-      const offset = (page - 1) * limit;
-
-      const countRow = db.prepare(`
-        SELECT COUNT(*) as count FROM uakino_items
-        WHERE ukr_includes(title, ?) OR origname LIKE ?
-      `).get(query, `%${query}%`) as { count: number };
-
-      const rows = db.prepare(`
-        SELECT id, title, origname, year, imdb_id, poster, is_tv
-        FROM uakino_items
-        WHERE ukr_includes(title, ?) OR origname LIKE ?
-        ORDER BY year DESC
-        LIMIT ? OFFSET ?
-      `).all(query, `%${query}%`, limit, offset) as any[];
-
-      const results: CatalogItem[] = rows.map((r) => {
-        const posterUrl = r.poster ? (r.poster.startsWith('http') ? r.poster : `https://image.tmdb.org/t/p/w500${r.poster}`) : null;
-        return {
-          id: r.id,
-          title: r.title,
-          original_title: r.origname,
-          release_date: r.year ? `${r.year}-01-01` : undefined,
-          media_type: r.is_tv ? 'tv' : 'movie',
-          poster_path: posterUrl,
-        };
-      });
-
-      const totalCount = countRow?.count || results.length;
-      return {
-        page,
-        results,
-        total_pages: Math.ceil(totalCount / limit),
-        total_results: totalCount,
-      };
-    } catch (err) {
-      logWarn('tmdb', `local search fallback error: ${(err as Error).message}`);
-      return { results: [], total_pages: 0, total_results: 0 };
-    }
+    return { results: [], total_pages: 0, total_results: 0 };
   }
 
-  private static async getLocalCatalogFallback(options: { minYear?: number; isTv?: number } = {}): Promise<CatalogResponse> {
-    try {
-      const db = await getUakinoDb();
-      let query = 'SELECT id, title, origname, year, imdb_id, poster, is_tv FROM uakino_items';
-      const params: any[] = [];
-
-      if (options.isTv !== undefined) {
-        query += ' WHERE is_tv = ?';
-        params.push(options.isTv);
-      } else if (options.minYear) {
-        query += ' WHERE year >= ?';
-        params.push(options.minYear);
-      }
-
-      query += ' ORDER BY id DESC LIMIT 20';
-      const rows = db.prepare(query).all(...params) as any[];
-
-      return {
-        page: 1,
-        results: rows.map((r) => {
-          const posterUrl = r.poster ? (r.poster.startsWith('http') ? r.poster : `https://image.tmdb.org/t/p/w500${r.poster}`) : null;
-          return {
-            id: r.id,
-            title: r.title,
-            original_title: r.origname,
-            release_date: r.year ? `${r.year}-01-01` : undefined,
-            media_type: r.is_tv ? 'tv' : 'movie',
-            poster_path: posterUrl,
-          };
-        }),
-        total_pages: 1,
-        total_results: rows.length,
-      };
-    } catch (err) {
-      return { results: [], total_pages: 0, total_results: 0 };
-    }
+  private static async getLocalCatalogFallback(_options: { minYear?: number; isTv?: number } = {}): Promise<CatalogResponse> {
+    // The local UAKino catalogue was removed: its Ashdi links rotate and stale
+    // rows are worse than an empty result. TMDB_TOKEN is the source of truth.
+    return { results: [], total_pages: 0, total_results: 0 };
   }
 }

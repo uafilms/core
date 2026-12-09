@@ -1,4 +1,3 @@
-export { UakinoProvider, uakinoProvider, uakino } from './uakino/main.js';
 export { KinoUkrProvider, kinoukrProvider, kinoukr } from './kinoukr/main.js';
 export { UaSerialsProvider, uaserialsProvider } from './uaserials/main.js';
 export { UaSerialsMyProvider, uaserialsMyProvider } from './uaserials-my/main.js';
@@ -20,7 +19,6 @@ export { UnimayProvider, unimayProvider } from './unimay/main.js';
 export { UaSerialsFmProvider, uaserialsFmProvider } from './uaserials-fm/main.js';
 export { MoviestapeProvider, moviestapeProvider } from './moviestape/main.js';
 
-import { uakinoProvider } from './uakino/main.js';
 import { kinoukrProvider } from './kinoukr/main.js';
 import { uaserialsProvider } from './uaserials/main.js';
 import { uaserialsMyProvider } from './uaserials-my/main.js';
@@ -32,7 +30,6 @@ import { anihubProvider } from './anihub/main.js';
 import { aniWorldProvider } from './aniworld/main.js';
 import { uaflixProvider } from './uaflix/main.js';
 import { mikaiProvider } from './mikai/main.js';
-import { uakinoAxProvider } from './uakino-ax/main.js';
 import { serialnoProvider } from './serialno/main.js';
 import { kinostrainProvider } from './kinostrain/main.js';
 import { ufdubProvider } from './ufdub/main.js';
@@ -43,7 +40,6 @@ import { moviestapeProvider } from './moviestape/main.js';
 import type { Provider } from '../types/provider.js';
 
 export const providers: Provider[] = [
-  uakinoProvider,
   kinoukrProvider,
   wormholeProvider,
   uaserialsProvider,
@@ -60,7 +56,8 @@ export const providers: Provider[] = [
   aniWorldProvider,
   uaflixProvider,
   mikaiProvider,
-  uakinoAxProvider,
+  // UaKinoAX disabled: origin uakino.ax returns Cloudflare 522. Re-add
+  // uakinoAxProvider here when the origin is back.
   serialnoProvider,
   kinostrainProvider,
   ufdubProvider,
