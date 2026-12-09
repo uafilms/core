@@ -15,7 +15,7 @@ import { searchUakinoWeb, getUakinoWeb } from './web.js';
 export class UakinoProvider implements Provider {
   readonly name = 'uakino';
   readonly cdns = ['ashdi', 'tortuga'] as const;
-  readonly priority = 2 as const;
+  readonly priority = 1 as const;
 
   async search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
     try {
