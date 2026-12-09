@@ -14,6 +14,7 @@ import type {
 export class MakhnoProvider implements Provider {
   readonly name = 'makhno';
   readonly cdns = ['ashdi'] as const;
+  readonly priority = 1 as const;
 
   async search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
     return search(query, options);
