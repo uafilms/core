@@ -4,7 +4,7 @@ import type { ProviderGetOptions, ProviderResult, StreamSource, Season, LazyStre
 
 const WORMHOLE_BASE = 'https://makhno.shares.zrok.io';
 
-export interface WormholeApiResponse {
+export interface MakhnoApiResponse {
   play?: string;
   error?: string;
 }
@@ -27,7 +27,7 @@ export async function get(
   }
 
   try {
-    const response = await httpRequest<WormholeApiResponse>({
+    const response = await httpRequest<MakhnoApiResponse>({
       url: `${WORMHOLE_BASE}/?imdb_id=${imdbId}`,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -65,7 +65,7 @@ export async function get(
       };
 
       return {
-        provider: 'wormhole',
+        provider: 'makhno',
         type: 'movie',
         sources: [{
           title: 'Ashdi',
@@ -95,7 +95,7 @@ export async function get(
       };
 
       return {
-        provider: 'wormhole',
+        provider: 'makhno',
         type: mediaType,
         sources: [{
           title: 'Ashdi',
@@ -109,7 +109,7 @@ export async function get(
     // рівня серіалу (?cdn=ashdi&type=serial&id=...) завжди відкриває s1e1, тож
     // для серій lazy не ставимо — оркестратор обгорне кожен прямий URL окремо.
     return {
-      provider: 'wormhole',
+      provider: 'makhno',
       type: mediaType,
       sources: vodResult.sources,
       seasons: vodResult.seasons,

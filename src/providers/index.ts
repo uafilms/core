@@ -3,7 +3,12 @@ export { KinoUkrProvider, kinoukrProvider, kinoukr } from './kinoukr/main.js';
 export { UaSerialsProvider, uaserialsProvider } from './uaserials/main.js';
 export { UaSerialsMyProvider, uaserialsMyProvider } from './uaserials-my/main.js';
 export { EneyidaProvider, eneyidaProvider } from './eneyida/main.js';
-export { WormholeProvider, wormholeProvider } from './wormhole/main.js';
+export {
+  MakhnoProvider,
+  makhnoProvider,
+  WormholeProvider,
+  wormholeProvider,
+} from './makhno/main.js';
 export { BambooUaProvider, bambooUaProvider } from './bambooua/main.js';
 export { AnimeOnProvider, animeOnProvider } from './animeon/main.js';
 export { AniHubProvider, anihubProvider, anihub } from './anihub/main.js';
@@ -25,7 +30,7 @@ import { kinoukrProvider } from './kinoukr/main.js';
 import { uaserialsProvider } from './uaserials/main.js';
 import { uaserialsMyProvider } from './uaserials-my/main.js';
 import { eneyidaProvider } from './eneyida/main.js';
-import { wormholeProvider } from './wormhole/main.js';
+import { makhnoProvider } from './makhno/main.js';
 import { bambooUaProvider } from './bambooua/main.js';
 import { animeOnProvider } from './animeon/main.js';
 import { anihubProvider } from './anihub/main.js';
@@ -44,7 +49,7 @@ import type { Provider } from '../types/provider.js';
 export const providers: Provider[] = [
   kinoukrProvider,
   uakinoProvider,
-  wormholeProvider,
+  makhnoProvider,
   uaserialsProvider,
   uaserialsMyProvider,
   eneyidaProvider,

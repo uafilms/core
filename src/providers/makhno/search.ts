@@ -1,7 +1,7 @@
 import type { SearchResult, ProviderSearchOptions } from '../../types/index.js';
 
 /**
- * Wormhole relies on IMDB IDs rather than text search.
+ * Makhno relies on IMDB IDs rather than text search.
  * If an IMDB ID is passed as query (e.g. "tt0137523"), returns a direct match.
  */
 export async function search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
