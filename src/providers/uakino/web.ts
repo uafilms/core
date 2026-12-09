@@ -14,6 +14,31 @@ const BASE_URL = 'https://uakino.best';
 const SEARCH_URL = `${BASE_URL}/engine/lazydev/dle_search/ajax.php`;
 const PLAYLIST_URL = `${BASE_URL}/engine/ajax/playlists.php`;
 
+/** Cloudflare checks the browser navigation/request metadata, not just UA. */
+const BROWSER_HEADERS: Record<string, string> = {
+  'user-agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0',
+  'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'accept-language': 'en-US,en;q=0.9',
+  'accept-encoding': 'gzip, deflate, br',
+  'sec-gpc': '1',
+  'upgrade-insecure-requests': '1',
+  'sec-fetch-dest': 'document',
+  'sec-fetch-mode': 'navigate',
+  'sec-fetch-site': 'none',
+  'sec-fetch-user': '?1',
+  'priority': 'u=0, i',
+  'te': 'trailers',
+};
+
+const AJAX_HEADERS: Record<string, string> = {
+  ...BROWSER_HEADERS,
+  'accept': 'application/json, text/javascript, */*; q=0.01',
+  'sec-fetch-dest': 'empty',
+  'sec-fetch-mode': 'cors',
+  'sec-fetch-site': 'same-origin',
+  'x-requested-with': 'XMLHttpRequest',
+};
+
 export function extractNewsId(url: string): string | null {
   const m = url.match(/\/(\d+)-[^/]*\.html/);
   return m ? m[1] : null;
@@ -91,8 +116,9 @@ export async function searchUakinoWeb(
     method: 'POST',
     data: body,
     headers: {
+      ...AJAX_HEADERS,
       'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      'x-requested-with': 'XMLHttpRequest',
+      'origin': BASE_URL,
       'referer': `${BASE_URL}/ua/`,
     },
     signal: options?.signal,
@@ -131,18 +157,28 @@ export async function searchUakinoWeb(
     const newsId = extractNewsId(href);
     if (!newsId) return;
 
-    const title = link.find('.search-result-title').text().trim();
+    const title = (link.find('.searchheading').text() || link.find('.search-result-title').text())
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!title) return;
 
-    const originalTitle = link.find('.search-result-orig').text().trim() || undefined;
-    const yearText = link.find('.search-result-year').text().trim();
+    const originalTitle =
+      link.find('.search-orig-title').text().trim() ||
+      link.find('.search-result-orig').text().trim() ||
+      undefined;
+    const yearText =
+      link.find('.search-extend-info span').first().text().trim() ||
+      link.find('.search-result-year').text().trim();
     let year: number | undefined;
-    if (yearText) {
-      const y = parseInt(yearText, 10);
-      if (!isNaN(y)) year = y;
+    const yearMatch = yearText.match(/\b(19\d\d|20\d\d)\b/);
+    if (yearMatch) {
+      year = parseInt(yearMatch[1], 10);
     }
 
-    let poster = link.find('.search-result-poster img').attr('src') || undefined;
+    let poster =
+      link.find('.search-poster').attr('src') ||
+      link.find('.search-result-poster img').attr('src') ||
+      undefined;
     if (poster && poster.startsWith('/')) {
       poster = `${BASE_URL}${poster}`;
     }
@@ -171,8 +207,8 @@ async function fetchPlaylistHtml(newsId: string, signal?: AbortSignal): Promise<
       `${PLAYLIST_URL}?news_id=${encodeURIComponent(newsId)}&xfield=playlist`,
       {
         headers: {
-          'x-requested-with': 'XMLHttpRequest',
-          'referer': `${BASE_URL}/`,
+          ...AJAX_HEADERS,
+          'referer': `${BASE_URL}/ua/`,
         },
         signal,
       }
