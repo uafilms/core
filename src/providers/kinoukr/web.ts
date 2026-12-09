@@ -13,6 +13,8 @@ import { ashdiVod } from '../cdn/index.js';
 import { logWarn } from '../../utils/logger.js';
 
 const BASE_URL = 'https://kinoukr.tv';
+/** Каталог фільмів; саме тут сторінка віддає dle_login_hash для AJAX-пошуку. */
+const CATALOG_PATH = '/content/';
 const COOKIES = 'onlyforkinoukr=1; lampac-off=1';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0',
@@ -31,7 +33,7 @@ async function getDleHash(signal?: AbortSignal): Promise<string | null> {
 
   try {
     const res = await httpRequest<string>({
-      url: `${BASE_URL}/watch/`,
+      url: `${BASE_URL}${CATALOG_PATH}`,
       method: 'GET',
       headers: HEADERS,
       signal,
@@ -68,7 +70,7 @@ export async function searchKinoUkrWeb(
     return [];
   }
 
-  const form = `story=${encodeURIComponent(cleanQ)}&dle_hash=${encodeURIComponent(dleHash)}&thisUrl=%2Fwatch%2F`;
+  const form = `story=${encodeURIComponent(cleanQ)}&dle_hash=${encodeURIComponent(dleHash)}&thisUrl=${encodeURIComponent(CATALOG_PATH)}`;
 
   try {
     const res = await httpRequest<any>({
@@ -78,7 +80,7 @@ export async function searchKinoUkrWeb(
         ...HEADERS,
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'X-Requested-With': 'XMLHttpRequest',
-        'Referer': `${BASE_URL}/watch/`,
+        'Referer': `${BASE_URL}${CATALOG_PATH}`,
       },
       data: form,
       signal: options.signal,
@@ -103,23 +105,33 @@ export async function searchKinoUkrWeb(
     const $ = cheerio.load(htmlContent);
     const results: SearchResult[] = [];
 
+    // Нова розмітка AJAX-пошуку: <a href="..."><img/><span class="searchheading">Назва (Рік)</span><span>опис</span></a>.
+    // Стара — <a class="searchheading"> з вкладеними .searchtitle/.searchdesc — теж лишається підтриманою.
     $('.searchheading').each((_, elem) => {
-      const a = $(elem);
-      let href = a.attr('href') || '';
+      const heading = $(elem);
+      const isAnchor = heading.is('a');
+      const link = isAnchor ? heading : heading.closest('a');
+      let href = link.attr('href') || '';
       if (!href) return;
       if (href.startsWith('/')) href = `${BASE_URL}${href}`;
 
-      const title = a.find('.searchtitle').text().trim() || a.text().trim();
+      const headingText = heading.text().trim();
+      const title = (heading.find('.searchtitle').text().trim() || headingText).trim();
       if (!title) return;
 
-      const descText = a.find('.searchdesc').text().trim();
+      const descText = link.find('.searchdesc').text().trim();
+      const yearMatch =
+        title.match(/\((\d{4})\)\s*$/) ||
+        descText.match(/\b(19\d\d|20\d\d)\b/) ||
+        title.match(/\b(19\d\d|20\d\d)\b/);
       let year: number | undefined;
-      const yearMatch = descText.match(/\b(19\d\d|20\d\d)\b/) || title.match(/\b(19\d\d|20\d\d)\b/);
       if (yearMatch) {
         year = Number(yearMatch[1]);
       }
 
-      let poster = a.find('img').attr('src') || undefined;
+      const cleanTitle = title.replace(/\s*\(\d{4}\)\s*$/, '').trim() || title;
+
+      let poster = link.find('img').attr('src') || heading.find('img').attr('src') || undefined;
       if (poster && poster.startsWith('/')) {
         poster = `${BASE_URL}${poster}`;
       }
@@ -128,13 +140,15 @@ export async function searchKinoUkrWeb(
         href.includes('/seriesss/') ||
         href.includes('/serial/') ||
         href.includes('/anime/') ||
-        /(?:сезон|сері)/i.test(title);
+        /(?:сезон|сері)/i.test(cleanTitle);
 
       results.push({
         id: href,
-        title,
+        title: cleanTitle,
+        // Пошук сайту не віддає тип; лишаємо його невідомим, щоб не відсіяти серіал
+        // як фільм — конкретний тип визначає вже сторінка тайтлу під час get().
+        ...(isTv ? { type: 'tv' as const } : {}),
         year,
-        type: isTv ? 'tv' : 'movie',
         url: href,
         poster,
         details: { source: 'web' },

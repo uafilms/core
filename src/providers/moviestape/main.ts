@@ -11,6 +11,7 @@ import { getMoviestape } from './get.js';
 export class MoviestapeProvider implements Provider {
   readonly name = 'moviestape';
   readonly cdns = ['sniplyo'] as const;
+  readonly priority = 2 as const;
 
   async search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
     return searchMoviestape(query, options);

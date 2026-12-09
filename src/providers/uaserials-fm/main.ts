@@ -11,7 +11,7 @@ import { getUaSerialsFm } from './get.js';
 export class UaSerialsFmProvider implements Provider {
   readonly name = 'uaserials-fm';
   readonly cdns = ['hdvb', 'ashdi'] as const;
-  readonly priority = 1 as const;
+  readonly priority = 2 as const;
 
   async search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
     return searchUaSerialsFm(query, options);

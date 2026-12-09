@@ -57,8 +57,17 @@ export async function getMikai(
 
   if (!animeRef) return null;
 
+  const isMovie = meta?.type === 'movie';
+  const targetSeason = options?.season ?? meta?.season ?? 1;
+  const targetEpisode = options?.episode ?? meta?.episode;
+
+  // Публічний player віддає джерела лише для запитаної серії, тож кеш
+  // прив'язаний до сезону/серії — інакше запит s1e2 отримав би кеш s1e1.
+  const requestedEpisode = isMovie ? 'movie' : `${targetSeason}:${targetEpisode ?? 1}`;
+  const cacheKey = `${animeRef}|${requestedEpisode}`;
+
   // Check cache
-  const cached = playerCache.get(animeRef);
+  const cached = playerCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
     return cached.result;
   }
@@ -76,17 +85,14 @@ export async function getMikai(
     const player = response.data?.result;
     if (!player || !player.releases || player.releases.length === 0) {
       return getMikaiDawnFallback(player?.anime?.ids?.mikai ? String(player.anime.ids.mikai) : animeRef, {
-        season: meta?.season,
-        episode: meta?.episode,
-        isMovie: meta?.type === 'movie',
+        season: targetSeason,
+        episode: targetEpisode,
+        isMovie,
         signal: options?.signal,
       });
     }
 
     const releases: MikaiRelease[] = player.releases;
-    const targetSeason = meta?.season ?? 1;
-    const targetEpisode = meta?.episode;
-    const isMovie = meta?.type === 'movie';
 
     // Map: episodeNumber -> StreamSource[]
     const episodeSourcesMap = new Map<number, StreamSource[]>();
@@ -186,7 +192,7 @@ export async function getMikai(
       };
     }
 
-    playerCache.set(animeRef, { result, timestamp: Date.now() });
+    playerCache.set(cacheKey, { result, timestamp: Date.now() });
 
     // Fallback на Dawn, якщо публічний player API не дав жодного джерела
     const hasSources = result.type === 'movie'
@@ -201,7 +207,7 @@ export async function getMikai(
         signal: options?.signal,
       });
       if (dawnResult) {
-        playerCache.set(animeRef, { result: dawnResult, timestamp: Date.now() });
+        playerCache.set(cacheKey, { result: dawnResult, timestamp: Date.now() });
         return dawnResult;
       }
     }

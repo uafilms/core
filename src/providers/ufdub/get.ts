@@ -12,6 +12,22 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158
 const ufdubCache = new Map<string, { result: ProviderResult; timestamp: number }>();
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
+/**
+ * ufdub тримає окрему сторінку на сезон ("...-sezon-4-chastyna-3-..."),
+ * а плеєр усередині нумерує лише частини цього сезону. Тому справжній номер
+ * сезону беремо зі слага сторінки, а не з відповіді екстрактора.
+ */
+function extractSeasonFromUrl(pageUrl: string): number | undefined {
+  const slug = pageUrl.toLowerCase();
+  const after = slug.match(/(?:sezon|season)-(\d+)(?:\D|$)/);
+  if (after) return parseInt(after[1], 10);
+
+  const before = slug.match(/(?:^|\D)(\d+)-(?:sezon|season)(?:\D|$)/);
+  if (before) return parseInt(before[1], 10);
+
+  return undefined;
+}
+
 export async function getUfdub(
   target: SearchResult | string,
   options?: ProviderGetOptions
@@ -113,6 +129,7 @@ export async function getUfdub(
     }
 
     const isMovie = pageUrl.includes('/film/') || meta?.type === 'movie';
+    const pageSeason = extractSeasonFromUrl(pageUrl);
     const allMovieSources: StreamSource[] = [];
     const seasonsMap = new Map<number, Map<number, StreamSource[]>>();
 
@@ -160,9 +177,28 @@ export async function getUfdub(
         }
         episodes.sort((a, b) => a.episode - b.episode);
         seasons.push({
-          season: seasonNum,
+          season: seasonsMap.size === 1 && pageSeason ? pageSeason : seasonNum,
           episodes,
         });
+      }
+
+      // На сторінках /film/ плеєр перелічує версії озвучки як "частини",
+      // тому їх треба повернути як джерела фільму, а не як сезон серіалу.
+      const episodeCount = seasons.reduce((total, season) => total + season.episodes.length, 0);
+      const shouldFlattenMovie =
+        isMovie &&
+        (pageUrl.includes('/film/') || (seasonsMap.size === 1 && episodeCount <= 1));
+
+      if (shouldFlattenMovie) {
+        const flatSources = seasons.flatMap(season => season.episodes.flatMap(ep => ep.sources));
+        const result: ProviderResult = {
+          provider: 'ufdub',
+          type: 'movie',
+          sources: sortSources(flatSources),
+        };
+
+        ufdubCache.set(pageUrl, { result, timestamp: Date.now() });
+        return result;
       }
 
       const result: ProviderResult = {

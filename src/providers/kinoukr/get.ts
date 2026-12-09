@@ -16,7 +16,24 @@ export async function getKinoUkr(
     return getKinoUkrWeb(target, options);
   }
 
-  // 2. Try DB first
+  // 2. Prefer the live title page: ashdi/tortuga ids у каталозі lampac застарівають,
+  //    а сторінка kinoukr.tv завжди містить актуальні плеєри.
+  const pageUrl =
+    typeof target === 'object'
+      ? target.url || (target.id?.startsWith('http') ? target.id : '')
+      : '';
+  if (pageUrl) {
+    try {
+      const webResult = await getKinoUkrWeb(pageUrl, options);
+      if (webResult) {
+        return webResult;
+      }
+    } catch (err) {
+      // Сторінка недоступна — пробуємо локальну базу
+    }
+  }
+
+  // 3. Try DB fallback
   try {
     const dbResult = await getKinoUkrDb(target, options);
     if (dbResult) {
@@ -26,7 +43,7 @@ export async function getKinoUkr(
     // Continue to web fallback
   }
 
-  // 3. Fallback to web
+  // 4. Fallback to web
   try {
     const query = typeof target === 'string' && target.startsWith('tt') && options.meta?.title
       ? options.meta.title

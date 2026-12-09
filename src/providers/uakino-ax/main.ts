@@ -10,6 +10,8 @@ import { getUakinoAx } from './get.js';
 export class UaKinoAXProvider implements Provider {
   readonly name = 'uakino-ax';
   readonly cdns = ['uakino-ax', 'ashdi'] as const;
+  // Origin is currently 522; keep it out of the first wave when it recovers.
+  readonly priority = 2 as const;
 
   async search(query: string, options?: ProviderSearchOptions): Promise<SearchResult[]> {
     return searchUakinoAx(query, options);

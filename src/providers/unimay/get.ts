@@ -99,7 +99,6 @@ export async function getUnimay(
             lazy: {
               cdn: 'unimay',
               type: 'vod',
-              id: item.uuid,
               url: streamUrl,
               directUrl: streamUrl,
             },
@@ -141,7 +140,6 @@ export async function getUnimay(
           lazy: {
             cdn: 'unimay',
             type: 'vod',
-            id: item.uuid,
             url: streamUrl,
             directUrl: streamUrl,
           },

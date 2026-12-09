@@ -105,19 +105,9 @@ export async function get(
       };
     }
 
-    // Attach lazy stream metadata to sources
-    if (vodResult.sources) {
-      for (const src of vodResult.sources) {
-        src.lazy = {
-          cdn: 'ashdi',
-          type: endpointType,
-          id: vodId,
-          url: `/master.m3u8?cdn=ashdi&type=${endpointType}&id=${vodId}`,
-          directUrl: src.url,
-        };
-      }
-    }
-
+    // Ashdi serial extraction повертає прямі m3u8 конкретних серій. Lazy-маршрут
+    // рівня серіалу (?cdn=ashdi&type=serial&id=...) завжди відкриває s1e1, тож
+    // для серій lazy не ставимо — оркестратор обгорне кожен прямий URL окремо.
     return {
       provider: 'wormhole',
       type: mediaType,

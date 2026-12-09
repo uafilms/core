@@ -1,7 +1,16 @@
 import * as cheerio from 'cheerio';
 import { httpRequest } from '../../utils/http.js';
 import { decryptDataTag } from './decrypt.js';
-import type { StreamSource, MediaItem, LazyStream } from '../../types/index.js';
+import { detectTypeFromUrl } from './search.js';
+import { extractVod } from '../cdn/index.js';
+import type {
+  MediaItem,
+  MediaType,
+  Season,
+  StreamSource,
+  LazyStream,
+} from '../../types/index.js';
+import type { ProviderGetOptions } from '../../types/provider.js';
 
 export interface UaSerialsPlayerItem {
   tabName: string;
@@ -13,17 +22,58 @@ export interface UaSerialsPlayerItem {
 export interface UaSerialsGetResult {
   media: Partial<MediaItem>;
   streams: StreamSource[];
+  /** Лише для серіалів: сезони, які віддав CDN-екстрактор. */
+  seasons?: Season[];
+}
+
+export interface UaSerialsGetOptions extends ProviderGetOptions {
+  /** Тип від провайдера; інакше визначається з meta/URL. */
+  type?: MediaType;
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0';
 
 /**
- * Parses a UASerials media page, decrypts player tags, and extracts media/stream data.
+ * Резолвить lazy-плеєри сторінки через extractVod і збирає сезони.
+ * Повертає null, якщо жоден плеєр не дав сезонів (напр. CDN недоступний).
  */
-export async function get(pageUrl: string): Promise<UaSerialsGetResult | null> {
+async function extractSeasons(
+  streams: StreamSource[],
+  pageUrl: string,
+  options: UaSerialsGetOptions
+): Promise<Season[] | null> {
+  for (const stream of streams) {
+    if (!stream.lazy || stream.lazy.cdn === 'unknown') continue;
+
+    try {
+      const extracted = await extractVod(stream.url, {
+        signal: options.signal,
+        referer: pageUrl,
+        type: 'tv',
+      });
+      if (extracted?.seasons?.length) {
+        return extracted.seasons;
+      }
+    } catch {
+      // Плеєр не розкрився — пробуємо наступний
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses a UASerials media page, decrypts player tags, and extracts media/stream data.
+ * Для серіалів додатково резолвить CDN-плеєр у сезони.
+ */
+export async function get(
+  pageUrl: string,
+  options: UaSerialsGetOptions = {}
+): Promise<UaSerialsGetResult | null> {
   try {
     const { data: html } = await httpRequest<string>({
       url: pageUrl,
+      signal: options.signal,
       headers: {
         'User-Agent': UA,
         'Referer': 'https://uaserials.com/',
@@ -114,15 +164,22 @@ export async function get(pageUrl: string): Promise<UaSerialsGetResult | null> {
       });
     }
 
-    return {
-      media: {
-        title,
-        originalTitle,
-        year,
-        poster,
-      },
-      streams,
+    const media: Partial<MediaItem> = {
+      title,
+      originalTitle,
+      year,
+      poster,
     };
+
+    const type =
+      options.type || options.meta?.type || detectTypeFromUrl(pageUrl) || 'movie';
+
+    if (type === 'tv' && streams.length > 0) {
+      const seasons = await extractSeasons(streams, pageUrl, options);
+      return seasons?.length ? { media, streams, seasons } : { media, streams };
+    }
+
+    return { media, streams };
   } catch (err) {
     return null;
   }
