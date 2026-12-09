@@ -1,7 +1,8 @@
 import * as cheerio from 'cheerio';
 import { httpRequest, getHtml } from '../../utils/http.js';
 import { extractVod } from '../cdn/index.js';
-import { searchUaflix } from './search.js';
+import { searchUaflixLegacy } from './search.js';
+import { getUaflixApi } from './api.js';
 import { sortSeasons, sortSources } from '../../utils/sort.js';
 import type {
   ProviderResult,
@@ -221,7 +222,7 @@ async function batchMap<T, R>(items: T[], fn: (item: T) => Promise<R>, concurren
   return results;
 }
 
-export async function getUaflix(
+export async function getUaflixLegacy(
   target: SearchResult | string,
   options?: ProviderGetOptions
 ): Promise<ProviderResult | null> {
@@ -230,7 +231,7 @@ export async function getUaflix(
 
   if (typeof target === 'object') {
     pageUrl = target.url || target.id;
-  } else if (typeof target === 'string') {
+  } else if (typeof target === 'string' && target) {
     if (target.startsWith('http://') || target.startsWith('https://')) {
       pageUrl = target;
     } else {
@@ -239,7 +240,7 @@ export async function getUaflix(
   }
 
   if (!pageUrl && meta?.title) {
-    const results = await searchUaflix(meta.title, {
+    const results = await searchUaflixLegacy(meta.title, {
       signal: options?.signal,
       year: meta.year,
       type: meta.type,
@@ -442,6 +443,46 @@ export async function getUaflix(
   } catch {
     return null;
   }
+}
+
+/**
+ * API-first getter. Prefer the app.uafix.net REST catalogue because it returns
+ * ready HLS masters for ZetVideo and the exact Ashdi page for embedded
+ * playback. Fall back to the old HTML scraper when the API has no answer.
+ */
+export async function getUaflix(
+  target: SearchResult | string,
+  options?: ProviderGetOptions
+): Promise<ProviderResult | null> {
+  if (process.env.UAFLIX_API_DISABLED !== '1') {
+    try {
+      const apiResult = await getUaflixApi(target, options);
+      if (apiResult) {
+        return apiResult;
+      }
+    } catch {
+      // Fall through to the legacy scraper.
+    }
+  }
+
+  return getUaflixLegacy(legacyTarget(target), options);
+}
+
+function legacyTarget(target: SearchResult | string): SearchResult | string {
+  if (typeof target === 'string') {
+    if (/^https?:\/\/(?:[^/]+\.)?uafix\.net(?:\/|$)/i.test(target) || target.startsWith('/')) {
+      return target;
+    }
+    // API id or API URL: the legacy scraper needs a site URL, so let it resolve
+    // the title through its own search by the TMDB metadata.
+    return '';
+  }
+
+  if (target.details?.apiId !== undefined || /\/v1\/titles\//.test(target.url || '')) {
+    return '';
+  }
+
+  return target;
 }
 
 export const get = getUaflix;

@@ -2,11 +2,12 @@ import * as cheerio from 'cheerio';
 import { httpRequest } from '../../utils/http.js';
 import type { SearchResult, ProviderSearchOptions } from '../../types/index.js';
 import { rankSearchResults } from '../../utils/sort.js';
+import { searchUaflixApi } from './api.js';
 
 const BASE_URL = 'https://uafix.net';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36';
 
-export async function searchUaflix(query: string, options?: ProviderSearchOptions | number): Promise<SearchResult[]> {
+export async function searchUaflixLegacy(query: string, options?: ProviderSearchOptions | number): Promise<SearchResult[]> {
   const targetYear = typeof options === 'number' ? options : options?.year;
   const signal = typeof options === 'object' ? options?.signal : undefined;
 
@@ -76,6 +77,31 @@ export async function searchUaflix(query: string, options?: ProviderSearchOption
   } catch {
     return [];
   }
+}
+
+/**
+ * API-first search. The REST catalogue returns both Ukrainian and original
+ * titles, so a normal query needs no HTML parsing. uafix.net remains the
+ * fallback when the app's API is unavailable or returns nothing.
+ */
+export async function searchUaflix(
+  query: string,
+  options?: ProviderSearchOptions | number
+): Promise<SearchResult[]> {
+  const normalizedOptions = typeof options === 'number' ? { year: options } : options;
+
+  if (process.env.UAFLIX_API_DISABLED !== '1') {
+    try {
+      const apiResults = await searchUaflixApi(query, normalizedOptions);
+      if (apiResults.length > 0) {
+        return apiResults;
+      }
+    } catch {
+      // Fall through to the legacy scraper.
+    }
+  }
+
+  return searchUaflixLegacy(query, options);
 }
 
 export const search = searchUaflix;
