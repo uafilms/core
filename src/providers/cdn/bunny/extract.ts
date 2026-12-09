@@ -20,7 +20,9 @@ export function parseBunnyEmbedHtml(html: string): { playlistUrl: string | null;
   const m3u8Match =
     html.match(/content-src="([^"]+\.m3u8)"/) ||
     html.match(/(https?:\/\/[^\s"'<>]+\.b-cdn\.net\/[^\s"'<>]+\.m3u8)/);
-  const posterMatch = html.match(/src="(https?:\/\/[^\s"'<>]+\.b-cdn\.net\/[^\s"'<>]+\.jpg)"/);
+  const posterMatch = html.match(
+    /(?:src|poster)="(https?:\/\/[^\s"'<>]+\.b-cdn\.net\/[^\s"'<>]+\.(?:jpe?g|png|webp))"/i
+  );
 
   return {
     playlistUrl: m3u8Match ? m3u8Match[1] : null,

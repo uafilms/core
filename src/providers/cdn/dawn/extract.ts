@@ -1,4 +1,4 @@
-import type { StreamSource } from '../../../types/media.js';
+import type { StreamSource, Subtitle } from '../../../types/media.js';
 import { buildLazyMasterUrl } from '../shared/lazy.js';
 import { DAWN_MIME, DAWN_SOURCE_TITLE } from './config.js';
 import { dawnRequest } from './session.js';
@@ -8,6 +8,15 @@ export interface DawnLazyRoute {
   videoId: string;
 }
 
+/** Субтитри dawn віддає вже у внутрішньому форматі: label/lang/format/url. */
+export interface DawnSubtitleEntry {
+  label?: string;
+  lang?: string;
+  language?: string;
+  format?: string;
+  url?: string;
+}
+
 export interface DawnVideo {
   id: string;
   episode: number;
@@ -15,7 +24,7 @@ export interface DawnVideo {
   hls: string;
   thumbnails?: string | null;
   poster?: string | null;
-  subtitles?: unknown;
+  subtitles?: DawnSubtitleEntry[] | null;
   expiresAt?: number;
   expiresIn?: number;
 }
@@ -91,11 +100,31 @@ export interface DawnSourceInput {
   audio?: string;
 }
 
+/** Перетворює субтитри dawn у внутрішній формат (формат vtt/srt/ass зберігаємо). */
+export function mapDawnSubtitles(entries?: DawnSubtitleEntry[] | null): Subtitle[] {
+  if (!Array.isArray(entries)) return [];
+  const subtitles: Subtitle[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!entry?.url || seen.has(entry.url)) continue;
+    seen.add(entry.url);
+    const format = entry.format?.toLowerCase();
+    subtitles.push({
+      lang: entry.lang || entry.language || 'uk',
+      label: entry.label || 'Субтитри',
+      url: entry.url,
+      format: format === 'vtt' || format === 'srt' || format === 'ass' ? format : undefined,
+    });
+  }
+  return subtitles;
+}
+
 export function buildDawnSource({ animeId, videoId, video, title, audio }: DawnSourceInput): StreamSource {
   // Dawn — це рестрім тієї ж бібліотеки moonanime, тому в URL він іде як cdn=moonanime,
   // а відрізняється лише значенням type=dawn.
   const lazyUrl = buildLazyMasterUrl('moonanime', { type: 'dawn', id: `${animeId}:${videoId}` });
   const label = title || DAWN_SOURCE_TITLE;
+  const subtitles = mapDawnSubtitles(video.subtitles);
 
   return {
     title: label,
@@ -103,6 +132,7 @@ export function buildDawnSource({ animeId, videoId, video, title, audio }: DawnS
     url: lazyUrl,
     mime: DAWN_MIME,
     poster: video.poster || undefined,
+    ...(subtitles.length > 0 ? { subtitles } : {}),
     lazy: {
       cdn: 'moonanime',
       type: 'dawn',

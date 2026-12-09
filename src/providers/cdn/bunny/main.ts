@@ -16,7 +16,20 @@ export class BunnyVodExtractor implements VodExtractor {
   async extract(url: string, options: VodExtractionOptions = {}): Promise<VodExtractionResult | null> {
     if (!url) return null;
 
-    const trimmed = url.trim();
+    let trimmed = url.trim();
+
+    // 0. Lazy route: /master.m3u8?cdn=bunny&url=<embed або playlist>
+    if (trimmed.includes('/master.m3u8') && trimmed.includes('cdn=bunny')) {
+      try {
+        const parsed = new URL(trimmed.startsWith('http') ? trimmed : `http://localhost${trimmed}`);
+        const innerUrl = parsed.searchParams.get('url');
+        if (innerUrl) {
+          trimmed = decodeURIComponent(innerUrl).trim();
+        }
+      } catch {
+        // некоректний lazy URL — лишаємо як є
+      }
+    }
 
     // 1. Пряме HLS посилання на Bunny CDN (*.b-cdn.net/*.m3u8)
     if (trimmed.includes('b-cdn.net') && trimmed.includes('.m3u8')) {

@@ -12,7 +12,7 @@ export class UfdubVodExtractor implements VodExtractor {
     let targetUrl = url;
 
     // Підтримка lazy routes вигляду /master.m3u8?cdn=ufdub&id=451 або /video.mp4?cdn=ufdub&id=451
-    if (targetUrl.includes('cdn=ufdub') || targetUrl.includes('/video.mp4') || targetUrl.includes('/master.m3u8')) {
+    if (targetUrl.includes('cdn=ufdub')) {
       try {
         const parsed = new URL(targetUrl.startsWith('http') ? targetUrl : `http://localhost${targetUrl}`);
         const innerUrl = parsed.searchParams.get('url');
@@ -33,8 +33,18 @@ export class UfdubVodExtractor implements VodExtractor {
       targetUrl = `https:${targetUrl}`;
     }
 
+    // Прямий MP4 / blob приймаємо лише з хостів UFDUB, інакше чужий URL
+    // із `.mp4` перехопив би цей екстрактор у загальному переборі.
+    let isUfdubHost = false;
+    try {
+      const host = new URL(targetUrl).hostname.toLowerCase();
+      isUfdubHost = host === 'ufdub.com' || host.endsWith('.ufdub.com');
+    } catch {
+      isUfdubHost = targetUrl.includes('ufdub');
+    }
+
     // Якщо це прямий MP4 / blob
-    if (targetUrl.includes('.mp4') || targetUrl.includes('UFDUB_UPLOAD')) {
+    if (isUfdubHost && (targetUrl.includes('.mp4') || targetUrl.includes('UFDUB_UPLOAD'))) {
       return {
         sources: [{
           title: 'UFDUB',

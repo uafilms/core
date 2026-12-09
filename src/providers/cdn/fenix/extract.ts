@@ -13,7 +13,9 @@ import {
   FENIX_FETCH_TIMEOUT,
   FENIX_HOST,
   FENIX_MEDIA_ACCESS_MARKER,
+  FENIX_MEDIA_COOKIE,
   FENIX_MEDIA_HOST,
+  FENIX_PLAYBACK_API,
   FENIX_PLAYLIST_MARKER,
   FENIX_UA,
 } from './config.js';
@@ -51,14 +53,28 @@ export interface FenixEpisode {
   subtitles?: FenixSubtitle[];
 }
 
+/** Індекс плейлиста більше не містить доріжок — лише scoped токен для /api/playback. */
+export interface FenixPlaybackInfo {
+  version?: number;
+  token?: string;
+}
+
 export interface FenixPlaylist {
   slug?: string;
   title_ua?: string;
   title_orig?: string;
   poster_url?: string;
   embed_url?: string;
+  type?: string;
+  default_edition?: string;
   episodes?: FenixEpisode[];
   mini_episodes?: FenixEpisode[];
+  playback?: FenixPlaybackInfo;
+}
+
+export interface FenixEpisodeDetail {
+  episode: FenixEpisode;
+  token?: string;
 }
 
 export interface FenixMediaAccess {
@@ -167,7 +183,8 @@ export async function resolveAnimeOnEpisodeEmbed(episodeId: string, options: Vod
 export function pickTrack(episode: FenixEpisode, voice?: string): FenixTrack | null {
   const tracks = (episode.tracks || []).filter((track) => track.track_type !== 'sub' && track.hls_url);
   if (tracks.length === 0) return null;
-  if (!voice) return tracks[0];
+  // Без явної озвучки беремо доріжку, яку сайт позначив дефолтною.
+  if (!voice) return tracks.find((track) => track.is_default) || tracks[0];
 
   const wanted = normalizeVoice(voice);
   const exact = tracks.find((track) => track.label && normalizeVoice(track.label) === wanted);
@@ -179,6 +196,109 @@ export function pickTrack(episode: FenixEpisode, voice?: string): FenixTrack | n
     return label.includes(wanted) || wanted.includes(label);
   });
   return partial || tracks[0];
+}
+
+/**
+ * URL деталей серії. Індекс плейлиста тепер віддає лише номери серій, а
+ * доріжки, субтитри та AVC-мастер приходять із цього ендпоінта.
+ */
+export function buildFenixEpisodeDetailUrl(playlist: FenixPlaylist, episode: FenixEpisode): string | null {
+  if (!playlist.slug || typeof episode.number !== 'number') return null;
+  const edition = episode.edition || playlist.default_edition || 'tv';
+  return `${FENIX_PLAYBACK_API}/${encodeURIComponent(playlist.slug)}/episodes/${
+    encodeURIComponent(edition)
+  }/${encodeURIComponent(String(episode.number))}`;
+}
+
+/** Код плеєра з embed/vod-посилання — потрібен для повторного відкриття сесії. */
+export function fenixPlaybackCode(target: string): string | null {
+  const match = target.match(/\/(?:embed|vod)\/([^/?#]+)/i);
+  return match ? match[1] : null;
+}
+
+async function requestFenixEpisodeDetail(
+  playlist: FenixPlaylist,
+  episode: FenixEpisode,
+  playbackToken: string,
+  mediaToken: string | undefined,
+  options: VodExtractionOptions,
+): Promise<FenixEpisodeDetail | null> {
+  const url = buildFenixEpisodeDetailUrl(playlist, episode);
+  if (!url) return null;
+
+  const headers: Record<string, string> = {
+    'User-Agent': FENIX_UA,
+    'Accept': 'application/json',
+    'Referer': `${FENIX_EMBED_ORIGIN}/`,
+    'X-Fenix-Playback': playbackToken,
+  };
+  // Boot-сторінка ставить цю cookie; без неї частина сесій відповідає 403.
+  if (mediaToken) headers.Cookie = `${FENIX_MEDIA_COOKIE}=${mediaToken}`;
+
+  const res = await httpRequest<FenixEpisodeDetail>(url, {
+    headers,
+    signal: options.signal,
+    timeout: FENIX_FETCH_TIMEOUT,
+  });
+
+  return res.data?.episode ? res.data : null;
+}
+
+async function reopenFenixPlaylist(code: string, options: VodExtractionOptions): Promise<FenixPlaylist | null> {
+  try {
+    const res = await httpRequest<FenixPlaylist>(`${FENIX_PLAYBACK_API}/open`, {
+      method: 'POST',
+      data: { code },
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': FENIX_UA,
+        'Accept': 'application/json',
+        'Referer': `${FENIX_EMBED_ORIGIN}/`,
+      },
+      signal: options.signal,
+      timeout: FENIX_FETCH_TIMEOUT,
+    });
+    return res.data?.playback?.token ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Дістає доріжки серії. Якщо scoped токен протух (403), один раз перевідкриває
+ * сесію через `/api/playback/open`, як це робить сам плеєр.
+ */
+export async function fetchFenixEpisodeDetail(
+  playlist: FenixPlaylist,
+  episode: FenixEpisode,
+  options: VodExtractionOptions = {},
+  mediaToken?: string,
+  code?: string | null,
+): Promise<FenixEpisodeDetail | null> {
+  const playbackToken = playlist.playback?.token;
+  if (!playbackToken) return null;
+
+  try {
+    const detail = await requestFenixEpisodeDetail(playlist, episode, playbackToken, mediaToken, options);
+    if (detail) return detail;
+    return null;
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status !== 403) return null;
+  }
+
+  const reopenCode = code || fenixPlaybackCode(playlist.embed_url || '');
+  if (!reopenCode) return null;
+
+  const reopened = await reopenFenixPlaylist(reopenCode, options);
+  const freshToken = reopened?.playback?.token;
+  if (!reopened || !freshToken) return null;
+
+  try {
+    return await requestFenixEpisodeDetail(reopened, episode, freshToken, mediaToken, options);
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchFenixText(url: string, options: VodExtractionOptions = {}): Promise<string | null> {
@@ -198,8 +318,14 @@ export async function fetchFenixText(url: string, options: VodExtractionOptions 
 export function pickEpisode(playlist: FenixPlaylist, episodeNumber?: number): FenixEpisode | null {
   const episodes = playlist.episodes || [];
   if (episodes.length === 0) return null;
-  if (!episodeNumber) return episodes[0];
-  return episodes.find((episode) => episode.number === episodeNumber) || episodes[0];
+  // У плейлисті можуть бути TV- та mini-версії з однаковими номерами.
+  // Дефолтне видання має пріоритет, інакше беремо перше.
+  const preferred = episodes.filter(
+    (episode) => !playlist.default_edition || episode.edition === playlist.default_edition,
+  );
+  const pool = preferred.length > 0 ? preferred : episodes;
+  if (!episodeNumber) return pool[0];
+  return pool.find((episode) => episode.number === episodeNumber) || pool[0];
 }
 
 /**
@@ -351,13 +477,35 @@ export async function resolveFenixContext(input: FenixInput, options: VodExtract
   const html = await fetchFenixText(target, options);
   if (!html) return null;
 
-  const playlist = extractJsonAssignment(html, FENIX_PLAYLIST_MARKER) as FenixPlaylist | null;
+  let playlist = extractJsonAssignment(html, FENIX_PLAYLIST_MARKER) as FenixPlaylist | null;
   const access = extractJsonAssignment(html, FENIX_MEDIA_ACCESS_MARKER) as FenixMediaAccess | null;
   const token = access?.token;
   if (!playlist || !token) return null;
 
-  const episode = pickEpisode(playlist, episodeNumber);
+  let episode = pickEpisode(playlist, episodeNumber);
   if (!episode) return null;
+
+  // Новий індекс віддає лише номери серій: доріжки й субтитри дотягуємо окремо.
+  if (!episode.tracks?.length) {
+    // Статична сторінка плеєра не містить scoped токена — відкриваємо сесію сами.
+    if (!playlist.playback?.token) {
+      const code = fenixPlaybackCode(target);
+      const reopened = code ? await reopenFenixPlaylist(code, options) : null;
+      if (reopened) {
+        playlist = reopened;
+        episode = pickEpisode(playlist, episodeNumber) || episode;
+      }
+    }
+
+    const detail = await fetchFenixEpisodeDetail(
+      playlist,
+      episode,
+      options,
+      token,
+      fenixPlaybackCode(target),
+    );
+    if (detail) episode = detail.episode;
+  }
 
   return { playlist, episode, token, voice: input.voice, target };
 }

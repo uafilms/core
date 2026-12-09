@@ -11,7 +11,11 @@ export interface AniWorldEpisodeApiResponse {
 
 /** Витягує id епізоду з lazy-посилання або embed URL. */
 export function parseAniWorldEpisodeId(url: string): string | null {
-  const epMatch = url.match(/episodeId=(\d+)/i) || url.match(/\/episode\/(\d+)/i);
+  const epMatch =
+    url.match(/episodeId=(\d+)/i) ||
+    url.match(/\/episode\/(\d+)/i) ||
+    // Оркестратор переписує lazy-джерело на ?cdn=aniworld&type=episode&id=<n>
+    url.match(/[?&]id=(\d+)/i);
   return epMatch ? epMatch[1] : null;
 }
 
