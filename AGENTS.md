@@ -39,7 +39,7 @@ Metadata: `src/api/services/tmdb.ts` uses `TMDB_TOKEN` as the source of truth. T
 
 ### Runtime data
 
-- `cache/*.db` (gitignored, WAL) are built on demand with 24h TTL; kinoukr syncs from a GitHub raw JSON. UAKino no longer keeps a local catalogue: its Ashdi links rotate, so it remains a live web-only provider (priority 2 because the site is Cloudflare-protected).
+- `cache/*.db` (gitignored, WAL) are built on demand with 24h TTL; kinoukr syncs from a GitHub raw JSON. UAKino no longer keeps a local catalogue: it remains a live web-only provider. Its Cloudflare-compatible request headers restore search, and it runs in the fast priority wave.
 - Docker mounts `./cache` as a volume; the image `chmod 777`es it.
 
 ## Frontend gotchas
