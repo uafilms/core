@@ -14,7 +14,9 @@
     "build:all": "npm run build && npm run build:web",
     "start": "node dist/api/server.js",
     "dev": "tsx watch --env-file=.env src/api/server.ts",
-    "test": "tsx"
+    "test": "tsx",
+    "start:bun": "bun scripts/bun-start.mjs",
+    "build:bun": "bun node_modules/typescript/bin/tsc && bun scripts/build-lampa.ts && bun run --cwd web build"
   },
   "repository": {
     "type": "git",

@@ -101,6 +101,13 @@ npm run build:all
 npm start
 ```
 
+Bun equivalents (the Docker image uses Bun):
+
+```bash
+bun run build:bun
+bun run start:bun
+```
+
 ### credits
 
 - [OMSS Specification](https://github.com/omss-spec/omss-spec) for open media streaming spec

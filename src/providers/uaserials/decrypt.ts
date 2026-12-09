@@ -1,9 +1,25 @@
 import crypto from 'crypto';
+import vm from 'node:vm';
 import { httpRequest } from '../../utils/http.js';
 import { webcrack } from 'webcrack';
 import { log, logWarn, logError } from '../../utils/logger.js';
 
 let cachedKey: string = '297796CCB81D255125'; // Fallback default
+
+/**
+ * webcrack uses isolated-vm for its VM decoder. Bun cannot load the Node-ABI
+ * binary, so under Bun use a small node:vm sandbox instead. This is not a
+ * security boundary; it only executes the decoder generated from the
+ * provider's own bundle.
+ */
+function isBunRuntime(): boolean {
+  return typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+}
+
+async function bunWebcrackSandbox(code: string): Promise<unknown> {
+  const context = vm.createContext({});
+  return vm.runInContext(code, context, { timeout: 10_000 });
+}
 
 /**
  * Extract encryption key from uaserials bundle using webcrack
@@ -17,7 +33,11 @@ export async function extractKeyFromJs(jsUrl: string): Promise<string | null> {
       timeout: 10000,
     });
 
-    const cracked = await webcrack(jsCode, { mangle: false, unminify: true });
+    const cracked = await webcrack(jsCode, {
+      mangle: false,
+      unminify: true,
+      ...(isBunRuntime() ? { sandbox: bunWebcrackSandbox } : {}),
+    });
     const match = cracked.code.match(/var\s+dd\s*=\s*["']([^"']+)["']/);
     if (match && match[1]) {
       return match[1];
