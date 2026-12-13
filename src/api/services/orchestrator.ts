@@ -10,6 +10,7 @@ import { cleanStudioName, detectAudioLang, resolveStudioInfo } from '../../utils
 import { omssSourceResolutionCache, mediaParsedTimestampCache } from '../services/cache.js';
 import { runWithProvider } from '../../utils/proxyManager.js';
 import { signProxyUrl } from '../../utils/streamSign.js';
+import { isCdnDisabled, isProviderDisabled } from '../../utils/availability.js';
 
 interface OrchestratorOptions {
   meta: MediaMetadata;
@@ -111,6 +112,7 @@ export class OrchestratorService {
           cdnGroups.get(key)!.subtitles.push(sub);
         }
         for (const group of cdnGroups.values()) {
+          if (isCdnDisabled(group.id)) continue;
           onProviderResult({
             provider: group.id,
             providerName: group.name,
@@ -122,7 +124,11 @@ export class OrchestratorService {
       }
     }
 
-    let targetProviders = providers;
+    let targetProviders = providers.filter((p) => !isProviderDisabled(p.name));
+    // Провайдер, усі CDN якого вимкнені, не варто навіть запускати.
+    targetProviders = targetProviders.filter(
+      (p) => !p.cdns || p.cdns.length === 0 || p.cdns.some((cdn) => !isCdnDisabled(cdn))
+    );
     if (providerId) {
       targetProviders = providers.filter(p => p.name.toLowerCase() === providerId.toLowerCase());
       if (targetProviders.length === 0) {
@@ -470,6 +476,7 @@ export class OrchestratorService {
           // лишається за тим провайдером, який завершився першим (без подій removed).
           let newlyClaimed = false;
           for (const group of providerGroups.values()) {
+            if (isCdnDisabled(group.id)) continue;
             const owner = claimedCdnOwner.get(group.id);
             if (owner !== undefined && owner <= providerIndex) {
               continue;

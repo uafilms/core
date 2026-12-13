@@ -18,6 +18,7 @@ import { TmdbService } from '../services/tmdb.js';
 import { OrchestratorService } from '../services/orchestrator.js';
 import { getClientIp } from '../services/security.js';
 import { detectCdn } from '../../utils/cdn.js';
+import { isCdnDisabled } from '../../utils/availability.js';
 import {
   StreamGuardError,
   acquireSegmentSlot,
@@ -610,6 +611,13 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   const sessionSeed = [cdn || '', type || '', id || '', id ? '' : rawUrl || ''].join('|');
   const session = query.sid || streamSessionId(`stream|${sessionSeed}`);
 
+  if (cdn && isCdnDisabled(cdn)) {
+    return c.text('#EXTM3U\n#EXT-X-ERROR: CDN is disabled', 410, {
+      'Content-Type': 'application/vnd.apple.mpegurl',
+      'Access-Control-Allow-Origin': '*',
+    });
+  }
+
   // Пряме перенаправлення для субтитрів, якщо запитано через /master.m3u8
   if (rawUrl && isSubtitleTarget(rawUrl)) {
     if (signedProxyUrlsRequired() && !verifyStreamTarget(rawUrl, query.sig)) {
@@ -796,6 +804,12 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
 
   // 3. Select appropriate headers based on target CDN
   const detectedCdn = detectCdn({ url: streamUrl }, cdn).id;
+  if (isCdnDisabled(detectedCdn)) {
+    return c.text('#EXTM3U\n#EXT-X-ERROR: CDN is disabled', 410, {
+      'Content-Type': 'application/vnd.apple.mpegurl',
+      'Access-Control-Allow-Origin': '*',
+    });
+  }
   const isAshdi = detectedCdn === 'ashdi';
   const isUakinoAx = detectedCdn === 'uakino-ax' || streamUrl.includes('cdn.uakino.ax');
   // tortuga підписує токени на IP, тому сегменти теж тягнемо через ту саму сесію

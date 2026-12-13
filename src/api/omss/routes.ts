@@ -3,6 +3,7 @@ import { streamSSE } from 'hono/streaming';
 import { randomUUID } from 'node:crypto';
 import type { PlatformType, OmssRootResponse, OmssSourceResponse, OmssErrorResponse } from '../types.js';
 import { providers } from '../../providers/index.js';
+import { isProviderDisabled } from '../../utils/availability.js';
 import { TmdbService } from '../services/tmdb.js';
 import { OrchestratorService } from '../services/orchestrator.js';
 import {
@@ -67,11 +68,13 @@ const rootHandler = (c: any) => {
       movies: '*',
       tv: '*',
     },
-    providers: providers.map(p => ({
-      id: p.name,
-      name: p.name,
-      capabilities: ['movies', 'tv'],
-    })),
+    providers: providers
+      .filter((p) => !isProviderDisabled(p.name))
+      .map((p) => ({
+        id: p.name,
+        name: p.name,
+        capabilities: ['movies', 'tv'],
+      })),
   };
   return c.json(response);
 };
