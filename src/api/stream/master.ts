@@ -12,7 +12,7 @@ import { parseMasterPlaylist, stripCorsProxy, formatSubtitleUri, normalizeSubLan
 import { getActiveCorsProxy } from '../../utils/corsProxy.js';
 import { logWarn, logError } from '../../utils/logger.js';
 import { m3u8PlaylistCache } from '../services/cache.js';
-import { proxyManager, type ProxyConfigResult } from '../../utils/proxyManager.js';
+import { proxyManager, runWithSession, type ProxyConfigResult } from '../../utils/proxyManager.js';
 import type { Subtitle } from '../../types/media.js';
 import { TmdbService } from '../services/tmdb.js';
 import { OrchestratorService } from '../services/orchestrator.js';
@@ -71,6 +71,22 @@ function envInt(name: string, fallback: number): number {
 
 function signedProxyUrlsRequired(): boolean {
   return process.env.STREAM_REQUIRE_SIGNED_URLS !== 'false';
+}
+
+/**
+ * Стабільний id проксі-сесії для стріму. CDN на кшталт tortuga підписують
+ * токени на IP запитувача, тож сторінка плеєра, манифести й сегменти одного
+ * стріму мають іти через одну sticky-сесію. Кількість слотів задає
+ * STREAM_PROXY_SESSION_SLOTS (скільки sticky-сесій дає тариф проксі).
+ */
+function streamSessionId(seed: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const slots = Math.max(1, envInt('STREAM_PROXY_SESSION_SLOTS', 4));
+  return String(((hash >>> 0) % slots) + 1);
 }
 
 /**
@@ -441,6 +457,8 @@ streamRouter.get('/subs.ass', streamGuardMiddleware, async (c) => {
 // Браузер не може тягнути такі сегменти напряму — токен виданий на IP сервера.
 streamRouter.get('/segment', streamGuardMiddleware, async (c) => {
   const target = stripCorsProxy(c.req.query('url') || '');
+  const cdnHint = c.req.query('cdn');
+  const sessionHint = c.req.query('sid');
   if (!target || !/^https?:\/\//i.test(target)) {
     return c.text('Bad url', 400, { 'Access-Control-Allow-Origin': '*' });
   }
@@ -475,10 +493,12 @@ streamRouter.get('/segment', streamGuardMiddleware, async (c) => {
       ...(range ? { Range: range } : {}),
     };
 
+    const proxyOpts = proxyManager.getConfig(cdnHint || undefined, target, 0, sessionHint || undefined);
     const res = await fetchBufferLimited(target, {
       headers: reqHeaders,
       timeoutMs: 20000,
       maxBytes: STREAM_LIMITS.segmentBytes,
+      axiosConfig: proxyOpts,
     });
 
     if (hasClientIp) {
@@ -583,6 +603,12 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   const episodeId = query.episodeId;
   // Клієнт просить злитий майстер для CDN, де всі озвучки ділять одне відео (Fenix)
   const mergeAudio = query.mergeAudio === '1' || query.mergeAudio === 'true';
+
+  // Проксі-сесія стріму: CDN на кшталт tortuga підписують токени на IP
+  // запитувача, тому сторінка плеєра, манифести й сегменти одного стріму
+  // мають іти через один exit-IP. Для звичайних проксі це лише підказка.
+  const sessionSeed = [cdn || '', type || '', id || '', id ? '' : rawUrl || ''].join('|');
+  const session = query.sid || streamSessionId(`stream|${sessionSeed}`);
 
   // Пряме перенаправлення для субтитрів, якщо запитано через /master.m3u8
   if (rawUrl && isSubtitleTarget(rawUrl)) {
@@ -707,7 +733,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
       streamUrl = rawUrl;
     } else {
       try {
-        const extracted = await extractVod(rawUrl);
+        const extracted = await runWithSession(session, () => extractVod(rawUrl));
         applyExtractedResult(extracted);
       } catch (err: unknown) {
         logWarn('stream', `extract from rawUrl failed: ${(err as Error).message}`);
@@ -719,7 +745,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   if (!streamUrl && (cdn || episodeId || (type && id) || translation)) {
     try {
       const fullUrl = c.req.url;
-      const extracted = await extractVod(fullUrl);
+      const extracted = await runWithSession(session, () => extractVod(fullUrl));
       applyExtractedResult(extracted);
     } catch (err: unknown) {
       logWarn('stream', `lazy extract failed: ${(err as Error).message}`);
@@ -772,6 +798,8 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   const detectedCdn = detectCdn({ url: streamUrl }, cdn).id;
   const isAshdi = detectedCdn === 'ashdi';
   const isUakinoAx = detectedCdn === 'uakino-ax' || streamUrl.includes('cdn.uakino.ax');
+  // tortuga підписує токени на IP, тому сегменти теж тягнемо через ту саму сесію
+  const needsSegmentProxy = isUakinoAx || detectedCdn === 'tortuga';
 
   const corsQuery = c.req.query('cors');
   const corsValues = corsQuery
@@ -793,6 +821,11 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   const proxyHost = `${proto}://${host}`;
 
   const corsCacheTag = corsActive ? `${corsQuery || 'cors'}:${getActiveCorsProxy() || 'none'}` : 'direct';
+  // хінт CDN + проксі-сесія змінюють тіло плейлиста (вкладені URL), тому в ключі
+  const cdnHint = detectedCdn !== 'unknown' ? detectedCdn : cdn || '';
+  const segmentProxyBase = needsSegmentProxy
+    ? `${proxyHost}/segment?cdn=${encodeURIComponent(cdnHint)}&sid=${encodeURIComponent(session)}&url=`
+    : undefined;
   const cacheKey = [
     proxyHost,
     streamUrl,
@@ -803,6 +836,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
     c.req.query('translation') || '',
     mergeAudio ? 'merge' : 'plain',
     c.req.query('_media') || '',
+    session,
   ].join(':');
 
   const cachedPlaylist = m3u8PlaylistCache.get<CachedPlaylist | string>(cacheKey);
@@ -825,7 +859,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
     let manifestData: string;
     // Проксі вибираємо за CDN, визначеним із самого URL, а не лише за ?cdn=:
     // вкладені playlist-URL приходять з хінтом, але сторонні клієнти його не дають.
-    const proxyOpts = proxyManager.getConfig(cdn || detectedCdn || undefined, streamUrl);
+    const proxyOpts = proxyManager.getConfig(cdn || detectedCdn || undefined, streamUrl, 0, session);
     if (preparedManifest) {
       manifestData = preparedManifest;
     } else try {
@@ -892,12 +926,13 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
         // Клієнти, які підтримують пряме відтворення (Lampa), не передають ?cors= і тягнуть сегменти напряму.
         corsProxySegments: corsActive,
         corsParam: corsQuery || undefined,
-        // сегменти uakino.ax підписані на IP сервера, тому тягнемо їх самі
-        segmentProxyBase: isUakinoAx ? `${proxyHost}/segment?url=` : undefined,
+        // сегменти CDN з IP-прив'язаними токенами тягнемо самі, через ту саму сесію
+        segmentProxyBase,
         subtitles: extractedSubtitles.filter((sub) => sub.format !== 'ass'),
         voice: c.req.query('voice') || c.req.query('translation'),
-        // вкладені playlist-URL мусять нести хінт CDN, інакше проксі-пул губиться
-        cdn: detectedCdn !== 'unknown' ? detectedCdn : undefined,
+        // вкладені playlist-URL мусять нести хінт CDN + сесію, інакше проксі губиться
+        cdn: cdnHint || undefined,
+        sid: session,
       }
     );
 

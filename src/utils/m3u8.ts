@@ -38,6 +38,11 @@ export interface ParsePlaylistOptions {
    * ashdi почав віддавати 403 (а ми — 502).
    */
   cdn?: string;
+  /**
+   * Ідентифікатор проксі-сесії. CDN на кшталт tortuga видають токени, прив'язані
+   * до IP, тому всі вкладені запити мають іти через ту саму sticky-сесію.
+   */
+  sid?: string;
 }
 
 /**
@@ -105,9 +110,11 @@ export function parseMasterPlaylist(
   proxyHost: string,
   options: ParsePlaylistOptions = {}
 ): string {
-  const { corsProxySegments = false, corsParam, segmentProxyBase, subtitles = [], cdn } = options;
+  const { corsProxySegments = false, corsParam, segmentProxyBase, subtitles = [], cdn, sid } = options;
   const corsSuffix = corsParam ? `&cors=${encodeURIComponent(corsParam)}` : '';
   const cdnSuffix = cdn ? `&cdn=${encodeURIComponent(cdn)}` : '';
+  const sidSuffix = sid ? `&sid=${encodeURIComponent(sid)}` : '';
+  const hintSuffix = `${cdnSuffix}${sidSuffix}`;
   const corsProxy = corsProxySegments ? getActiveCorsProxy() : '';
   const lines = content.split('\n');
   const newLines: string[] = [];
@@ -193,7 +200,7 @@ export function parseMasterPlaylist(
             const rewritten = signProxyUrl(
               /\.(vtt|srt)(\?|$)/i.test(mediaUrl)
                 ? `${proxyHost}/subs.m3u8?url=${encodeURIComponent(mediaUrl)}`
-                : `${proxyHost}/master.m3u8?url=${encodeURIComponent(mediaUrl)}${corsSuffix}${cdnSuffix}`
+                : `${proxyHost}/master.m3u8?url=${encodeURIComponent(mediaUrl)}${corsSuffix}${hintSuffix}`
             );
             newLines.push(mediaLine.replace(mediaUriMatch[1], rewritten));
           } catch {
@@ -242,7 +249,7 @@ export function parseMasterPlaylist(
         }
         newLines.push(
           signProxyUrl(
-            `${proxyHost}/master.m3u8?url=${encodeURIComponent(streamTargetUrl)}${corsSuffix}${cdnSuffix}`
+            `${proxyHost}/master.m3u8?url=${encodeURIComponent(streamTargetUrl)}${corsSuffix}${hintSuffix}`
           )
         );
         nextIsStreamUrl = false;
@@ -267,7 +274,7 @@ export function parseMasterPlaylist(
         if (looksLikePlaylist) {
           newLines.push(
             signProxyUrl(
-              `${proxyHost}/master.m3u8?url=${encodeURIComponent(absoluteUrl)}${corsSuffix}${cdnSuffix}`
+              `${proxyHost}/master.m3u8?url=${encodeURIComponent(absoluteUrl)}${corsSuffix}${hintSuffix}`
             )
           );
         } else {

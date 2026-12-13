@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { log, logWarn } from './logger.js';
 
 const providerContext = new AsyncLocalStorage<string>();
+const sessionContext = new AsyncLocalStorage<string>();
 
 /**
  * Runs a function within the context of a given provider/vod name
@@ -19,20 +20,42 @@ export function getActiveProvider(): string | undefined {
   return providerContext.getStore();
 }
 
+/**
+ * Runs a function with a proxy session id. Pools whose URL contains `{sid}`
+ * (sticky rotation endpoints, e.g. Webshare `user-CA-CZ-FI-{sid}`) use it to
+ * keep one exit IP for the whole playback chain.
+ */
+export function runWithSession<T>(session: string | undefined, fn: () => T): T {
+  if (!session) return fn();
+  return sessionContext.run(session, fn);
+}
+
+export function getActiveSession(): string | undefined {
+  return sessionContext.getStore();
+}
+
 export interface ProxyConfigResult {
   httpAgent?: any;
   httpsAgent?: any;
   proxy?: false;
 }
 
+interface ProxyEntry {
+  /** Original pool URL; may contain a `{sid}` placeholder. */
+  url: string;
+  /** Prebuilt agent for pools without a session placeholder. */
+  agent?: any;
+}
+
 export class ProxyManager {
-  private agents: any[] = [];
-  private targetAgents = new Map<string, any[]>();
-  private fallbackAgents: any[] = [];
-  private fallbackTargetAgents = new Map<string, any[]>();
+  private agents: ProxyEntry[] = [];
+  private targetAgents = new Map<string, ProxyEntry[]>();
+  private fallbackAgents: ProxyEntry[] = [];
+  private fallbackTargetAgents = new Map<string, ProxyEntry[]>();
   private proxyAll = false;
   private enabledSet = new Set<string>();
   private counter = 0;
+  private sessionAgents = new Map<string, any>();
 
   constructor() {
     this.reload();
@@ -54,12 +77,34 @@ export class ProxyManager {
     }
   }
 
+  /**
+   * Resolves a pool entry into a usable agent. Entries with `{sid}` build one
+   * agent per session id and reuse it, so every request of a session hits the
+   * same exit IP.
+   */
+  private resolveAgent(entry: ProxyEntry, session?: string): any | null {
+    if (entry.agent) return entry.agent;
+    if (!/\{sid\}/i.test(entry.url)) {
+      const agent = this.createAgent(entry.url);
+      if (agent) entry.agent = agent;
+      return agent;
+    }
+
+    const resolved = entry.url.replace(/\{sid\}/gi, encodeURIComponent(session || 'rotate'));
+    const cached = this.sessionAgents.get(resolved);
+    if (cached) return cached;
+
+    const agent = this.createAgent(resolved);
+    if (agent) this.sessionAgents.set(resolved, agent);
+    return agent;
+  }
+
   private parsePool(rawValue: string | undefined): {
-    global: any[];
-    targets: Map<string, any[]>;
+    global: ProxyEntry[];
+    targets: Map<string, ProxyEntry[]>;
   } {
-    const global: any[] = [];
-    const targets = new Map<string, any[]>();
+    const global: ProxyEntry[] = [];
+    const targets = new Map<string, ProxyEntry[]>();
     const entries = rawValue
       ? rawValue.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
@@ -70,15 +115,20 @@ export class ProxyManager {
       const match = rawEntry.match(/^([a-z0-9][a-z0-9_-]*):((?:socks5h?|socks4a?|https?):\/\/.+)$/i);
       const target = match ? match[1].toLowerCase() : '';
       const rawUrl = match ? match[2] : rawEntry;
-      const agent = this.createAgent(rawUrl);
-      if (!agent) continue;
+      const entry: ProxyEntry = { url: rawUrl };
+
+      if (!/\{sid\}/i.test(rawUrl)) {
+        const agent = this.createAgent(rawUrl);
+        if (!agent) continue;
+        entry.agent = agent;
+      }
 
       if (target) {
         const list = targets.get(target) ?? [];
-        list.push(agent);
+        list.push(entry);
         targets.set(target, list);
       } else {
-        global.push(agent);
+        global.push(entry);
       }
     }
 
@@ -102,6 +152,7 @@ export class ProxyManager {
     this.proxyAll = rawList.includes('*');
     this.enabledSet = new Set(rawList);
     this.counter = 0;
+    this.sessionAgents.clear();
 
     const targetSummary = Array.from(this.targetAgents.entries())
       .map(([name, list]) => `${name}=${list.length}`)
@@ -158,9 +209,10 @@ export class ProxyManager {
     return false;
   }
 
-  public getConfig(target?: string, url?: string, attempt = 0): ProxyConfigResult {
+  public getConfig(target?: string, url?: string, attempt = 0, session?: string): ProxyConfigResult {
     const active = (target || getActiveProvider() || '').toLowerCase().trim();
     const useFallback = attempt > 0;
+    const sessionId = session || getActiveSession();
 
     const primaryTarget = active ? this.targetAgents.get(active) : undefined;
     const fallbackTarget = active ? this.fallbackTargetAgents.get(active) : undefined;
@@ -192,8 +244,25 @@ export class ProxyManager {
       return {};
     }
 
-    const agent = pool[this.counter % pool.length];
-    this.counter++;
+    // З сесією пул вибирається детерміновано: усі запити одного стріму йдуть
+    // через один entry (sticky-сесія або статичний проксі). Без сесії —
+    // звичайний round-robin, як раніше.
+    let index: number;
+    if (sessionId) {
+      let hash = 2166136261;
+      for (let i = 0; i < sessionId.length; i++) {
+        hash ^= sessionId.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      index = (hash >>> 0) % pool.length;
+    } else {
+      index = this.counter % pool.length;
+      this.counter++;
+    }
+
+    const entry = pool[index];
+    const agent = this.resolveAgent(entry, sessionId);
+    if (!agent) return {};
     return {
       httpAgent: agent,
       httpsAgent: agent,
