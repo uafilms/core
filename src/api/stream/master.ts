@@ -12,7 +12,7 @@ import { parseMasterPlaylist, stripCorsProxy, formatSubtitleUri, normalizeSubLan
 import { getActiveCorsProxy } from '../../utils/corsProxy.js';
 import { logWarn, logError } from '../../utils/logger.js';
 import { m3u8PlaylistCache } from '../services/cache.js';
-import { proxyManager } from '../../utils/proxyManager.js';
+import { proxyManager, type ProxyConfigResult } from '../../utils/proxyManager.js';
 import type { Subtitle } from '../../types/media.js';
 import { TmdbService } from '../services/tmdb.js';
 import { OrchestratorService } from '../services/orchestrator.js';
@@ -71,6 +71,47 @@ function envInt(name: string, fallback: number): number {
 
 function signedProxyUrlsRequired(): boolean {
   return process.env.STREAM_REQUIRE_SIGNED_URLS !== 'false';
+}
+
+/**
+ * Тягне манифест із CDN. Ротаційні проксі інколи віддають IP, які CDN уже
+ * заблокував (403), і тоді той самий URL чудово відкривається напряму.
+ * Тому після невдачі через проксі повторюємо запит без нього і навпаки.
+ */
+async function fetchManifestWithFallback(
+  target: string,
+  headers: Record<string, string>,
+  proxyOpts: ProxyConfigResult
+): Promise<string> {
+  const hasProxy = Boolean(proxyOpts?.httpsAgent || proxyOpts?.httpAgent);
+  const attempts: ProxyConfigResult[] = hasProxy
+    ? [proxyOpts, { proxy: false }]
+    : [{ proxy: false }];
+
+  let lastError: unknown;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      const res = await fetchTextLimited(target, {
+        headers,
+        timeoutMs: 10000,
+        maxBytes: STREAM_LIMITS.manifestBytes,
+        axiosConfig: attempts[i],
+      });
+      return res.data;
+    } catch (err: unknown) {
+      lastError = err;
+      if (i < attempts.length - 1) {
+        logWarn(
+          'stream',
+          `manifest attempt ${i + 1} failed (${(err as Error).message}), retrying ${
+            hasProxy ? 'direct' : 'without proxy'
+          }: ${target.slice(0, 120)}`
+        );
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 interface CachedPlaylist {
@@ -289,7 +330,8 @@ streamRouter.get('/subs.vtt', streamGuardMiddleware, async (c) => {
     const subUrl = stripCorsProxy(targetUrl);
     const subHeaders = getCdnSubtitleHeaders(subUrl, cdn || undefined);
 
-    const proxyOpts = proxyManager.getConfig(cdn || undefined, subUrl);
+    const subCdn = cdn || detectCdn({ url: subUrl }).id;
+    const proxyOpts = proxyManager.getConfig(subCdn !== 'unknown' ? subCdn : undefined, subUrl);
     const fetched = await fetchTextLimited(subUrl, {
       headers: subHeaders,
       timeoutMs: 10000,
@@ -362,7 +404,8 @@ streamRouter.get('/subs.ass', streamGuardMiddleware, async (c) => {
     const subUrl = stripCorsProxy(targetUrl);
     const subHeaders = getCdnSubtitleHeaders(subUrl, cdn || undefined);
 
-    const proxyOpts = proxyManager.getConfig(cdn || undefined, subUrl);
+    const subCdn = cdn || detectCdn({ url: subUrl }).id;
+    const proxyOpts = proxyManager.getConfig(subCdn !== 'unknown' ? subCdn : undefined, subUrl);
     const fetched = await fetchTextLimited(subUrl, {
       headers: subHeaders,
       timeoutMs: 15000,
@@ -780,17 +823,13 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
   // 4. Fetch manifest and rewrite
   try {
     let manifestData: string;
-    const proxyOpts = proxyManager.getConfig(cdn || undefined, streamUrl);
+    // Проксі вибираємо за CDN, визначеним із самого URL, а не лише за ?cdn=:
+    // вкладені playlist-URL приходять з хінтом, але сторонні клієнти його не дають.
+    const proxyOpts = proxyManager.getConfig(cdn || detectedCdn || undefined, streamUrl);
     if (preparedManifest) {
       manifestData = preparedManifest;
     } else try {
-      const fetched = await fetchTextLimited(streamUrl, {
-        headers,
-        timeoutMs: 10000,
-        maxBytes: STREAM_LIMITS.manifestBytes,
-        axiosConfig: proxyOpts,
-      });
-      manifestData = fetched.data;
+      manifestData = await fetchManifestWithFallback(streamUrl, headers, proxyOpts);
     } catch (fetchErr: unknown) {
       logWarn('stream', `Failed fetching manifest from ${streamUrl}: ${(fetchErr as any).message}`);
       if ((fetchErr as any).response) {
@@ -799,13 +838,7 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
       // Якщо Ashdi повернув помилку (наприклад, 404) на відновлений потік 1080/720/2160 — пробуємо резервний 480
       if (streamUrl.includes('ashdi.vip') && /\/hls\/(?:1080|2160|1440|720)\//.test(streamUrl)) {
         const fallbackUrl = streamUrl.replace(/\/hls\/(?:1080|2160|1440|720)\//, '/hls/480/');
-        const fallbackRes = await fetchTextLimited(fallbackUrl, {
-          headers,
-          timeoutMs: 10000,
-          maxBytes: STREAM_LIMITS.manifestBytes,
-          axiosConfig: proxyOpts,
-        });
-        manifestData = fallbackRes.data;
+        manifestData = await fetchManifestWithFallback(fallbackUrl, headers, proxyOpts);
       } else {
         throw fetchErr;
       }
@@ -863,6 +896,8 @@ streamRouter.get('/master.m3u8', streamGuardMiddleware, async (c) => {
         segmentProxyBase: isUakinoAx ? `${proxyHost}/segment?url=` : undefined,
         subtitles: extractedSubtitles.filter((sub) => sub.format !== 'ass'),
         voice: c.req.query('voice') || c.req.query('translation'),
+        // вкладені playlist-URL мусять нести хінт CDN, інакше проксі-пул губиться
+        cdn: detectedCdn !== 'unknown' ? detectedCdn : undefined,
       }
     );
 

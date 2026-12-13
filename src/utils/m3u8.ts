@@ -32,6 +32,12 @@ export interface ParsePlaylistOptions {
   segmentProxyBase?: string;
   subtitles?: Subtitle[];
   voice?: string;
+  /**
+   * CDN-хінт для вкладених проксі-URL. Без нього вкладений `/master.m3u8`
+   * не знає, з якого пулу брати проксі, і йде через глобальний пул — саме так
+   * ashdi почав віддавати 403 (а ми — 502).
+   */
+  cdn?: string;
 }
 
 /**
@@ -99,8 +105,9 @@ export function parseMasterPlaylist(
   proxyHost: string,
   options: ParsePlaylistOptions = {}
 ): string {
-  const { corsProxySegments = false, corsParam, segmentProxyBase, subtitles = [] } = options;
+  const { corsProxySegments = false, corsParam, segmentProxyBase, subtitles = [], cdn } = options;
   const corsSuffix = corsParam ? `&cors=${encodeURIComponent(corsParam)}` : '';
+  const cdnSuffix = cdn ? `&cdn=${encodeURIComponent(cdn)}` : '';
   const corsProxy = corsProxySegments ? getActiveCorsProxy() : '';
   const lines = content.split('\n');
   const newLines: string[] = [];
@@ -186,7 +193,7 @@ export function parseMasterPlaylist(
             const rewritten = signProxyUrl(
               /\.(vtt|srt)(\?|$)/i.test(mediaUrl)
                 ? `${proxyHost}/subs.m3u8?url=${encodeURIComponent(mediaUrl)}`
-                : `${proxyHost}/master.m3u8?url=${encodeURIComponent(mediaUrl)}${corsSuffix}`
+                : `${proxyHost}/master.m3u8?url=${encodeURIComponent(mediaUrl)}${corsSuffix}${cdnSuffix}`
             );
             newLines.push(mediaLine.replace(mediaUriMatch[1], rewritten));
           } catch {
@@ -235,7 +242,7 @@ export function parseMasterPlaylist(
         }
         newLines.push(
           signProxyUrl(
-            `${proxyHost}/master.m3u8?url=${encodeURIComponent(streamTargetUrl)}${corsSuffix}`
+            `${proxyHost}/master.m3u8?url=${encodeURIComponent(streamTargetUrl)}${corsSuffix}${cdnSuffix}`
           )
         );
         nextIsStreamUrl = false;
@@ -260,7 +267,7 @@ export function parseMasterPlaylist(
         if (looksLikePlaylist) {
           newLines.push(
             signProxyUrl(
-              `${proxyHost}/master.m3u8?url=${encodeURIComponent(absoluteUrl)}${corsSuffix}`
+              `${proxyHost}/master.m3u8?url=${encodeURIComponent(absoluteUrl)}${corsSuffix}${cdnSuffix}`
             )
           );
         } else {
